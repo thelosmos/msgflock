@@ -35,13 +35,14 @@ from starlette.middleware.sessions import SessionMiddleware
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from msgflock import activity
+from msgflock.config import env_var_allowed
 from msgflock.simple_router import DEFAULT_DOMAIN, INPUTS
+from msgflock.throttle import Throttle
 from msgflock_web import catalog
 from msgflock_web.auth import (
     ROLE_LABELS,
     ROLES,
     SOURCES,
-    Throttle,
     User,
     UserStore,
     check_password,
@@ -77,7 +78,15 @@ from msgflock_web.configfile import (
     to_field,
     validate_text,
 )
-from msgflock_web.oidc import OidcClient, OidcError, claim_groups, pkce_pair
+from msgflock_web.oidc import (
+    OidcClient,
+    OidcError,
+    claim_groups,
+    email_verified,
+    oidc_subject,
+    oidc_username,
+    pkce_pair,
+)
 from msgflock_web.settings import Settings
 
 _logger = logging.getLogger(__name__)
@@ -158,6 +167,10 @@ def create_app(
         settings.config_path, settings.data_dir / 'backups', keep=settings.backups
     )
     throttle = Throttle()
+    # Failed logins per user name, from any address: bounds guessing against
+    # one account by an attacker with many addresses. It locks the name out
+    # only briefly, so it cannot keep a real user out for long.
+    account_throttle = Throttle(max_failures=10, window=600.0, lockout=120.0)
     templates = Jinja2Templates(directory=str(_HERE / 'templates'))
     templates.env.filters['when'] = lambda ts: time.strftime(
         '%Y-%m-%d %H:%M UTC', time.gmtime(int(ts))
@@ -285,7 +298,14 @@ def create_app(
     def start_session(request: Request, user_: User, how: str) -> None:
         request.session.clear()
         request.session.update(
-            {'user': user_.name, 'auth': how, 'since': int(time.time()) + 1}
+            {'user': user_.name, 'auth': how, 'gen': user_.session_gen}
+        )
+
+    def same_gen(session: typ.Any, user_: User) -> bool:
+        """True if a session was started since the user's sessions last
+        ended (sign-out, password, role or status change)."""
+        return bool(user_.session_gen) and secrets.compare_digest(
+            str(session.get('gen', '')), user_.session_gen
         )
 
     def header_user(request: Request) -> typ.Optional[User]:
@@ -320,7 +340,7 @@ def create_app(
             known is not None
             and session.get('user') == name
             and session.get('auth') == 'header'
-            and session.get('since', 0) >= known.changed
+            and same_gen(session, known)
             and not known.disabled
             and (role == known.role if role else known.role_from == 'manual')
         )
@@ -346,7 +366,7 @@ def create_app(
             if (
                 found is None
                 or found.disabled
-                or session.get('since', 0) < found.changed
+                or not same_gen(session, found)
                 or session.get('auth') == 'header'
             ):
                 # A proxy session ends when the proxy stops sending headers.
@@ -546,7 +566,8 @@ def create_app(
                 403,
             )
         client = client_ip(request)
-        wait = throttle.locked_for(client)
+        account = username.casefold()
+        wait = max(throttle.locked_for(client), account_throttle.locked_for(account))
         if wait:
             return login_response(
                 request,
@@ -557,11 +578,13 @@ def create_app(
         found = await asyncio.to_thread(users.verify, username, password)
         if found is None:
             throttle.failure(client)
-            _logger.warning('Failed login for "%s" from %s', username, client)
+            account_throttle.failure(account)
+            _logger.warning('Failed login for %r from %s', username, client)
             return login_response(
                 request, username, 'Wrong user name or password.', 401
             )
         throttle.success(client)
+        account_throttle.success(account)
         await asyncio.to_thread(users.signed_in, found.name)
         start_session(request, found, 'local')
         return redirect('/')
@@ -636,16 +659,7 @@ def create_app(
                     str(saved['verifier']),
                     str(saved['nonce']),
                 )
-                name = str(
-                    claims.get(str(values['oidc_username_claim']))
-                    or claims.get('email')
-                    or ''
-                ).strip()
-                if not name:
-                    raise OidcError(
-                        'The identity provider sent no '
-                        f'"{values["oidc_username_claim"]}" claim.'
-                    )
+                name = oidc_username(claims, str(values['oidc_username_claim']))
                 groups = claim_groups(claims, str(values['oidc_groups_claim']))
                 role = map_role(groups, values)
                 email = claims.get('email')
@@ -654,8 +668,11 @@ def create_app(
                     name,
                     'oidc',
                     role,
-                    email if isinstance(email, str) else '',
+                    email if isinstance(email, str) and email_verified(claims)
+                    else '',
+                    oidc_subject(claims),
                 )
+                name = signed.name
             except OidcError as exc:
                 _logger.warning('OpenID Connect sign-in failed: %s', exc)
                 error = str(exc)
@@ -711,6 +728,13 @@ def create_app(
     async def logout(request: Request):
         await form(request)
         how = request.session.get('auth')
+        name = request.session.get('user')
+        if name and how != 'header':
+            # End the user's sessions on the server too, so a copied session
+            # cookie stops working. This signs them out on every device.
+            known = users.get(str(name))
+            if known is not None and same_gen(request.session, known):
+                await asyncio.to_thread(users.end_sessions, known.name)
         request.session.clear()
         logout_url = str(authcfg.get('header_logout_url'))
         if how == 'header' and logout_url.startswith(('https://', 'http://')):
@@ -811,6 +835,12 @@ def create_app(
                 password = str(data.get('password', ''))
                 await asyncio.to_thread(users.update, name, password=password)
                 message = f'Set a new password for "{name}". Their sessions ended.'
+            elif action == 'unlink':
+                users.unlink(name)
+                message = (
+                    f'Unlinked "{name}" from its single sign-on identity. The '
+                    'next sign-in with this name links it again.'
+                )
             elif action == 'delete':
                 if name == me.name:
                     raise ValueError('You cannot delete your own account.')
@@ -1588,6 +1618,8 @@ def _json_dict(text: str) -> dict[str, typ.Any]:
 
 def _resolve_env(value: typ.Any) -> typ.Any:
     if isinstance(value, EnvVar):
+        if not env_var_allowed(value.name):
+            raise PermissionError(value.name)
         if value.name in os.environ:
             return os.environ[value.name]
         if value.default:
@@ -1608,6 +1640,11 @@ def _send_apprise_test(recipient: Recipient) -> tuple[bool, str]:
     node.pop('msgflock', None)
     try:
         node = _resolve_env(node)
+    except PermissionError as exc:
+        return False, (
+            f'!env_var {exc} is not allowed: it holds a secret of the web '
+            'interface.'
+        )
     except KeyError as exc:
         return False, (
             f'The environment variable {exc} is not set in the web interface '
