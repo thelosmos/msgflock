@@ -241,8 +241,9 @@ editable mode for development or debugging purposes, use::
 
     pip install -e .[testing,web]
 
-Run the tests with ``pytest``. CI also runs ``flake8`` and ``mypy``. To build a
-wheel, use::
+Run the tests with ``pytest``. Python code follows PEP 8 with PEP 257
+docstrings; before pushing, run ``ruff format`` and ``ruff check`` (CI runs
+both, and ``mypy``). To build a wheel, use::
 
     tox -e build
 

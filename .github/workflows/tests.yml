@@ -11,6 +11,28 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    name: PEP 8 style
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Install ruff
+        # Same pin as the testing extra in setup.cfg.
+        run: python -m pip install 'ruff>=0.16,<0.17'
+
+      - name: Check PEP 8 and docstrings
+        run: ruff check --output-format=github .
+
+      - name: Check formatting
+        run: ruff format --check --diff .
+
   test:
     name: Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
@@ -40,9 +62,6 @@ jobs:
 
       - name: Run tests
         run: python -m pytest
-
-      - name: Check style with flake8
-        run: python -m flake8 src tests
 
       - name: Check types with mypy
         run: python -m mypy src tests

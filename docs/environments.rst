@@ -67,7 +67,7 @@ Day-to-day flow
 ===============
 
 #. Branch from ``main``: ``git switch -c feature/short-name``.
-#. Push and open a pull request. CI runs the tests, flake8, mypy and CodeQL,
+#. Push and open a pull request. CI runs the tests, ruff (PEP 8), mypy and CodeQL,
    and pushes ``:pr-N``.
 #. To try it, point the **dev** environment at ``:pr-N`` and redeploy.
 #. Merge the pull request (squash merge keeps ``main`` readable). ``:main`` is

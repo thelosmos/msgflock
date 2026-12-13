@@ -28,6 +28,8 @@ the old names stop working, except for the old ``mailrise.xyz`` domain. See
   tag is gone. See ``docs/environments.rst``
 - Plain recipient names now default to ``@msgflock.local``; mail to
   ``@mailrise.xyz`` still reaches the same recipients
+- Development: the Python code follows PEP 8 (79-character lines) with PEP 257
+  docstrings, checked by ruff in CI in place of flake8
 - Web interface cookies were renamed, so everyone signs in once more
 - Web interface: **Messages** page with a log of incoming emails and Apprise
   API requests, the recipient each address went to and the result of every
