@@ -20,6 +20,18 @@ from msgflock.router import Router
 from msgflock.simple_router import load_from_yaml as load_simple_router
 
 
+RESERVED_ENV_PREFIXES = ('MSGFLOCK_WEB_',)
+"""Environment variables that `!env_var` never reads. They hold the web
+interface's own secrets (admin password, single sign-on client secret), and
+users who may edit the configuration but are not admins must not be able to
+send them somewhere."""
+
+
+def env_var_allowed(name: str) -> bool:
+    """True if `!env_var` may read this environment variable."""
+    return not name.upper().startswith(RESERVED_ENV_PREFIXES)
+
+
 class ConfigFileLoader(yaml.FullLoader):  # pylint: disable=too-many-ancestors
     """Our YAML loader class, which comes with an attached logger."""
     logger: Logger
@@ -38,6 +50,12 @@ class ConfigFileLoader(yaml.FullLoader):  # pylint: disable=too-many-ancestors
         except ValueError:
             env, default = value, None
 
+        if not env_var_allowed(env):
+            loader.logger.critical(
+                'Environment variable %s cannot be read with !env_var: names '
+                'starting with %s are reserved for the web interface', env,
+                ' or '.join(RESERVED_ENV_PREFIXES))
+            raise SystemExit(1)
         if env in os.environ:
             return os.environ[env]
         if default:

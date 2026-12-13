@@ -147,7 +147,8 @@ def test_smtp_messages_are_logged_per_service(
 
 def test_api_requests_are_logged(log: activity.ActivityLog,
                                  services: dict[str, bool]) -> None:
-    """Apprise API requests are logged too, including refused ones."""
+    """Apprise API requests are logged too, but not ones without valid
+    credentials (anyone could send those and push real messages out)."""
     config = load_config(_logger, StringIO(CONFIG))
     client = ApiClient(http_api.create_api(lambda: config))
     auth = {'Authorization': 'Bearer tokO'}
@@ -157,9 +158,7 @@ def test_api_requests_are_logged(log: activity.ActivityLog,
     assert client.post('/notify/nobody', json={'body': 'x'},
                        headers=auth).status_code == 404
 
-    missing, sent, refused = log.messages()
-    assert refused.status == 'rejected' and refused.response.startswith('401')
-    assert refused.recipients == ['alerts'] and refused.login is None
+    missing, sent = log.messages()
     assert sent.status == 'delivered' and sent.login == 'ops'
     assert sent.subject == 'Hi' and len(sent.deliveries) == 2
     assert missing.status == 'no_route' and missing.response.startswith('404')

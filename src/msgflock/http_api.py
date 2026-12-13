@@ -44,6 +44,7 @@ from msgflock import activity
 from msgflock.config import HttpApiConfig, MsgFlockConfig
 from msgflock.smtp import AppriseNotifyFailure, apprise_notify
 from msgflock.simple_router import DEFAULT_DOMAIN
+from msgflock.throttle import Throttle
 
 SENDER = f'apprise-api@{DEFAULT_DOMAIN}'
 MAX_BODY_BYTES = 32 * 1024 * 1024
@@ -56,8 +57,16 @@ _FORMATS = {
 }
 
 
+# Failed credentials per client address, like the web interface's login.
+_THROTTLE = Throttle()
+
+
 class BadRequest(Exception):
     """The request could not be understood."""
+
+
+class TooLarge(BadRequest):
+    """The request body is larger than MAX_BODY_BYTES."""
 
 
 class _Unauthorized(Exception):
@@ -95,17 +104,38 @@ def _identify(request: Request, http: HttpApiConfig) -> typ.Optional[str]:
     return None
 
 
+async def _read_body(request: Request) -> bytes:
+    """Read the body, stopping as soon as it passes MAX_BODY_BYTES. The
+    Content-Length header alone can't be trusted: a chunked request has
+    none."""
+    try:
+        length = int(request.headers.get('content-length') or 0)
+    except ValueError as exc:
+        raise BadRequest('the Content-Length header is not valid') from exc
+    if length > MAX_BODY_BYTES:
+        raise TooLarge('request too large')
+    chunks = []
+    received = 0
+    async for chunk in request.stream():
+        received += len(chunk)
+        if received > MAX_BODY_BYTES:
+            raise TooLarge('request too large')
+        chunks.append(chunk)
+    body = b''.join(chunks)
+    # Starlette reads a cached body for request.form().
+    request._body = body  # pylint: disable=protected-access
+    return body
+
+
 async def _read_payload(
     request: Request,
 ) -> tuple[dict[str, typ.Any], list[r.EmailAttachment]]:
-    length = int(request.headers.get('content-length') or 0)
-    if length > MAX_BODY_BYTES:
-        raise BadRequest('request too large')
+    body = await _read_body(request)
     content_type = request.headers.get('content-type', '').split(';')[0].strip()
     attachments: list[r.EmailAttachment] = []
     if content_type == 'application/json':
         try:
-            payload = json.loads(await request.body() or b'{}')
+            payload = json.loads(body or b'{}')
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             raise BadRequest('the JSON body is not valid') from exc
         if not isinstance(payload, dict):
@@ -163,17 +193,18 @@ def create_api(get_config: typ.Callable[[], typ.Optional[MsgFlockConfig]]) -> St
             input='api',
             client=request.client.host if request.client else '',
             sender=SENDER,
-            size=int(request.headers.get('content-length') or 0),
         )
         with activity.tracing(trace) as active:
             response = await _notify(request, active)
-        if active is not None:
+        if active is not None and response.status_code not in (401, 429):
+            # Requests without valid credentials are not written to the
+            # message log: anyone could fill it and push real messages out.
             try:
                 reply = json.loads(bytes(response.body)).get('error') or 'OK'
             except (ValueError, AttributeError):
                 reply = ''
             code = response.status_code
-            rejected = code in (400, 401, 503) or (
+            rejected = code in (400, 401, 413, 503) or (
                 code >= 500 and not active.routes)
             activity.finish(active, f'{code} {reply}',
                             'rejected' if rejected else None)
@@ -188,25 +219,41 @@ def create_api(get_config: typ.Callable[[], typ.Optional[MsgFlockConfig]]) -> St
             unquote(request.path_params.get('key', '')).strip('/')
             or request.headers.get('x-apprise-config-id', '').strip()
         )
-        if trace is not None and key:
-            trace.recipients = [key]
+        client = request.client.host if request.client else 'unknown'
+        wait = _THROTTLE.locked_for(client)
+        if wait:
+            return JSONResponse(
+                {'error': 'too many failed logins, try again later'},
+                429,
+                headers={'Retry-After': str(int(wait) + 1)},
+            )
         try:
             login = _identify(request, config.http)
         except _Unauthorized:
+            _THROTTLE.failure(client)
             return JSONResponse(
                 {'error': 'authentication required'},
                 401,
                 headers={'WWW-Authenticate': 'Basic realm="msgflock"'},
             )
+        if login is not None:
+            _THROTTLE.success(client)
         if trace is not None:
             trace.login = login
         if not key:
             return JSONResponse({'error': 'no recipient: use /notify/<recipient>'}, 400)
+        if not key.isprintable():
+            return JSONResponse({'error': 'the recipient is not valid'}, 400)
+        if trace is not None:
+            trace.recipients = [key]
         try:
             payload, attachments = await _read_payload(request)
         except BadRequest as exc:
-            return JSONResponse({'error': str(exc)}, 400)
+            return JSONResponse(
+                {'error': str(exc)}, 413 if isinstance(exc, TooLarge) else 400
+            )
         if trace is not None:
+            trace.size = len(await request.body())
             trace.subject = _field(payload, 'title')
             trace.body = _field(payload, 'body')
             trace.html = (_field(payload, 'format') or '').lower() == 'html'

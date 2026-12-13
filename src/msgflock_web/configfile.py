@@ -20,6 +20,7 @@ from pathlib import Path
 
 import yaml
 
+from msgflock.config import RESERVED_ENV_PREFIXES, env_var_allowed
 from msgflock.simple_router import DEFAULT_DOMAIN
 
 TLS_MODES = {
@@ -586,6 +587,23 @@ def _contains_env(data: typ.Any) -> bool:
     return False
 
 
+def _reserved_env(data: typ.Any) -> set[str]:
+    """The names of `!env_var` values that MsgFlock refuses to read."""
+    if isinstance(data, EnvVar):
+        return set() if env_var_allowed(data.name) else {data.name}
+    if isinstance(data, dict):
+        found: set[str] = set()
+        for k, v in data.items():
+            found |= _reserved_env(k) | _reserved_env(v)
+        return found
+    if isinstance(data, list):
+        found = set()
+        for v in data:
+            found |= _reserved_env(v)
+        return found
+    return set()
+
+
 # ---- Validation ----
 
 
@@ -635,6 +653,12 @@ def validate_text(text: str) -> ValidationResult:
         if not data.get('configs'):
             # A custom router may handle everything; give the loader a stand-in.
             data['configs'] = {'placeholder': {'urls': ['json://localhost']}}
+    for name in sorted(_reserved_env(data)):
+        result.errors.append(
+            f'!env_var {name} is not allowed: variables starting with '
+            f'{" or ".join(RESERVED_ENV_PREFIXES)} hold the web interface\'s own '
+            'secrets and cannot be read from the configuration.'
+        )
     if _contains_env(data):
         result.warnings.append(
             'Some values come from environment variables. They are checked with their '
@@ -713,6 +737,9 @@ def explain_route(
     from msgflock.router import EmailMessage
     from msgflock.simple_router import SimpleRouter
 
+    if data.get('import_code'):
+        # Custom code is never run by the web interface.
+        return RouteResult([], 'A custom router is in use; it cannot be tested here.')
     address = address.strip()
     if address and '@' not in address:
         address += f'@{DEFAULT_DOMAIN}'
@@ -752,11 +779,7 @@ def explain_route(
 def _check_recipient(recipient: Recipient, result: ValidationResult) -> None:
     import apprise  # pylint: disable=import-outside-toplevel
 
-    if (
-        not recipient.urls
-        and 'urls' not in recipient.extra
-        and 'include' not in recipient.extra
-    ):
+    if not recipient.urls and 'urls' not in recipient.extra:
         result.errors.append(f'{recipient.key}: add at least one Apprise URL.')
     for entry in recipient.urls:
         if isinstance(entry.url, EnvVar):
@@ -818,11 +841,13 @@ class ConfigStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         old = self.read_text()
         if old:
-            self.backup_dir.mkdir(parents=True, exist_ok=True)
+            self.backup_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
             backup = self.backup_dir / f'msgflock-{stamp}.conf'
-            backup.write_text(old, encoding='utf-8')
-            os.chmod(backup, 0o600)
+            # Created private: the file holds passwords and tokens.
+            fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, 'w', encoding='utf-8') as file:
+                file.write(old)
             self._prune()
         mode = 0o600
         if self.path.exists():
@@ -849,7 +874,9 @@ class ConfigStore:
             self._write_in_place(text)
 
     def _write_in_place(self, text: str) -> None:
-        with open(self.path, 'w', encoding='utf-8') as file:
+        # A file this creates is private; an existing one keeps its mode.
+        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as file:
             file.write(text)
             file.flush()
             os.fsync(file.fileno())
