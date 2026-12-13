@@ -1,6 +1,4 @@
-"""
-This is the YAML-based router for MsgFlock.
-"""
+"""This is the YAML-based router for MsgFlock."""
 
 from email.utils import parseaddr
 from fnmatch import fnmatchcase
@@ -17,11 +15,14 @@ from msgflock.router import AppriseNotification, EmailMessage, Router
 
 
 DEFAULT_DOMAIN = 'msgflock.local'
-"""The domain of a recipient configured by name only, such as ``alerts``."""
+"""The domain of a recipient configured by name only (``alerts``)."""
 
 LEGACY_DOMAINS = ('mailrise.xyz',)
-"""Older default domains, still treated as `DEFAULT_DOMAIN` so devices set up
-for the original Mailrise keep reaching the same recipients."""
+"""Older default domains, still treated as `DEFAULT_DOMAIN`.
+
+Devices set up for the original Mailrise keep reaching the same
+recipients.
+"""
 
 
 def _normalize_domain(domain: str) -> str:
@@ -34,9 +35,10 @@ class _Key(typ.NamedTuple):
 
     Attributes:
         user: The user portion of the recipient address.
-        domain: The domain portion of the recipient address, which defaults
-            to "msgflock.local" (see `DEFAULT_DOMAIN`).
+        domain: The domain portion of the recipient address, which
+            defaults to "msgflock.local" (see `DEFAULT_DOMAIN`).
     """
+
     user: str
     domain: str = DEFAULT_DOMAIN
 
@@ -44,7 +46,7 @@ class _Key(typ.NamedTuple):
         return f'{self.user}@{self.domain}'
 
     def as_configured(self) -> str:
-        """Drop the domain part of this identifier if it is the default."""
+        """Drop the domain of this identifier if it is the default."""
         return self.user if self.domain == DEFAULT_DOMAIN else str(self)
 
 
@@ -55,17 +57,25 @@ class _Recipient(typ.NamedTuple):
         key: An index into the dictionary of senders.
         notify_type: The type of notification to send.
     """
+
     key: _Key
     notify_type: apprise.NotifyType
 
 
 def _parsercpt(addr: str) -> _Recipient:
+    """Parse a recipient address into its key and notification type.
+
+    A ``.info``, ``.success``, ``.warning`` or ``.failure`` suffix on
+    the user part sets the type. Raises ValueError if it is not an
+    address.
+    """
     _, rcpt = parseaddr(addr)
     user, domain = _parseaddrparts(rcpt)
     if not user or not domain:
         raise ValueError
     match = re.search(
-        r'(.*)\.(info|success|warning|failure)$', user, re.IGNORECASE)
+        r'(.*)\.(info|success|warning|failure)$', user, re.IGNORECASE
+    )
     ntype = apprise.NotifyType.INFO
     if match is not None:
         user = match.group(1)
@@ -78,12 +88,14 @@ def _parsercpt(addr: str) -> _Recipient:
             ntype = apprise.NotifyType.WARNING
         elif ntypes == 'failure':
             ntype = apprise.NotifyType.FAILURE
-    return _Recipient(key=_Key(user=user, domain=_normalize_domain(domain)),
-                      notify_type=ntype)
+    return _Recipient(
+        key=_Key(user=user, domain=_normalize_domain(domain)),
+        notify_type=ntype,
+    )
 
 
 def _parseaddrparts(email: str) -> typ.Tuple[str, str]:
-    """Parses an email address into its component user and domain parts."""
+    """Parse an email address into its user and domain parts."""
     match = re.search(r'(?:"([^"@]*)"|([^@]*))@([^@]*)$', email)
     if match is None:
         return '', ''
@@ -100,36 +112,49 @@ INPUTS = ('smtp', 'api')
 class _MatchRules(typ.NamedTuple):
     """Conditions an email must meet for a configuration to handle it.
 
-    Each attribute is a list of fnmatch patterns, compared case-insensitively.
-    An empty list places no condition on that field. When a list has several
-    patterns, the field only needs to match one of them.
+    Each attribute is a list of fnmatch patterns, compared
+    case-insensitively. An empty list places no condition on that field.
+    When a list has several patterns, the field only needs to match one
+    of them.
 
     Attributes:
         from_: Patterns for the sender's bare email address.
         subject: Patterns for the email subject.
-        input: The inputs the message may arrive through ('smtp', 'api').
-        login: Patterns for the SMTP login, Apprise API login or API token
-            name the message was sent with. Unauthenticated messages never
-            match a login condition.
+        input: The inputs the message may arrive through ('smtp',
+            'api').
+        login: Patterns for the SMTP login, Apprise API login or API
+            token name the message was sent with. Unauthenticated
+            messages never match a login condition.
     """
+
     from_: typ.List[str] = []
     subject: typ.List[str] = []
     input: typ.List[str] = []
     login: typ.List[str] = []
 
-    def matches(self, email: EmailMessage, source: str = 'smtp',
-                login: typ.Optional[str] = None) -> bool:
+    def matches(
+        self,
+        email: EmailMessage,
+        source: str = 'smtp',
+        login: typ.Optional[str] = None,
+    ) -> bool:
         """Check whether a message meets every condition."""
         return not self.unmet(email, source, login)
 
-    def unmet(self, email: EmailMessage, source: str = 'smtp',
-              login: typ.Optional[str] = None) -> typ.List[str]:
-        """The conditions (input, login, from, subject) a message fails."""
+    def unmet(
+        self,
+        email: EmailMessage,
+        source: str = 'smtp',
+        login: typ.Optional[str] = None,
+    ) -> typ.List[str]:
+        """List the `match` conditions that a message fails."""
         _, sender_addr = parseaddr(email.from_)
         failed = []
         if self.input and source.lower() not in self.input:
             failed.append('input')
-        if self.login and (login is None or not _matches_any(login, self.login)):
+        if self.login and (
+            login is None or not _matches_any(login, self.login)
+        ):
             failed.append('login')
         if not _matches_any(sender_addr or email.from_, self.from_):
             failed.append('from')
@@ -150,15 +175,17 @@ class _SimpleSender(typ.NamedTuple):
 
     Attributes:
         config_yaml: The YAML configuration for Apprise.
-        title_template: The template string for notification title texts.
+        title_template: The template string for notification title
+            texts.
         body_template: The template string for notification body texts.
-        body_format: The content type for notifications. If None, this will be
-            auto-detected from the body parts of emails.
-        match: Extra conditions on the sender and subject. If the email does
-            not meet them, MsgFlock keeps looking at the configurations that
-            follow this one.
+        body_format: The content type for notifications. If None, this
+            will be auto-detected from the body parts of emails.
+        match: Extra conditions on the sender and subject. If the email
+            does not meet them, MsgFlock keeps looking at the
+            configurations that follow this one.
         name: The configuration's key exactly as written in the YAML.
     """
+
     config_yaml: str
     title_template: Template
     body_template: Template
@@ -172,8 +199,10 @@ class RouteStep(typ.NamedTuple):
 
     Attributes:
         key: The configuration's key, as written in the YAML.
-        unmet: The match conditions the message failed; empty if it is used.
+        unmet: The match conditions the message failed; empty if it is
+            used.
     """
+
     key: str
     unmet: typ.List[str]
 
@@ -182,19 +211,27 @@ class SimpleRouter(Router):  # pylint: disable=too-few-public-methods
     """A router that uses the rules in the YAML configuration file.
 
     Attributes:
-        senders: A list of notification targets, each with a [key, sender]
-            tuple, where key contains username and domain patterns that can be
-            matched by fnmatch and sender is the Sender instance itself.
+        senders: A list of notification targets, each with a [key,
+            sender] tuple, where key contains username and domain
+            patterns that can be matched by fnmatch and sender is the
+            Sender instance itself.
     """
+
     senders: typ.List[typ.Tuple[_Key, _SimpleSender]]
 
     def __init__(self, senders: typ.List[typ.Tuple[_Key, _SimpleSender]]):
+        """Create a router; `senders` are tried in the order given."""
         super().__init__()
         self.senders = senders
 
     async def email_to_apprise(
-        self, logger: Logger, email: EmailMessage, auth_data: typ.Any, **kwargs) \
-            -> typ.AsyncGenerator[AppriseNotification, None]:
+        self, logger: Logger, email: EmailMessage, auth_data: typ.Any, **kwargs
+    ) -> typ.AsyncGenerator[AppriseNotification, None]:
+        """Yield a notification for each recipient address that matches.
+
+        The keyword arguments `source` (the input: smtp or api) and
+        `login` feed the `match` conditions.
+        """
         source = str(kwargs.get('source') or 'smtp')
         login = kwargs.get('login')
         for addr in email.to:
@@ -211,8 +248,12 @@ class SimpleRouter(Router):  # pylint: disable=too-few-public-methods
                     activity.note_route(addr, None, 'unknown')
                 else:
                     logger.warning(
-                        'No configuration for %s matches this message (input %s, '
-                        'login %s, sender, subject)', addr, source, login or 'none')
+                        'No configuration for %s matches this message '
+                        '(input %s, login %s, sender, subject)',
+                        addr,
+                        source,
+                        login or 'none',
+                    )
                     activity.note_route(addr, None, 'no_match')
                 continue
             rule, sender = found
@@ -226,7 +267,9 @@ class SimpleRouter(Router):  # pylint: disable=too-few-public-methods
                 'config': rcpt.key.as_configured(),
                 # Apprise 2.x made NotifyType an Enum, whose str() is
                 # 'NotifyType.INFO'; templates should see 'info'.
-                'type': str(getattr(rcpt.notify_type, 'value', rcpt.notify_type))
+                'type': str(
+                    getattr(rcpt.notify_type, 'value', rcpt.notify_type)
+                ),
             }
             yield AppriseNotification(
                 config=sender.config_yaml,
@@ -237,82 +280,127 @@ class SimpleRouter(Router):  # pylint: disable=too-few-public-methods
                 body_format=sender.body_format or email.body_format,
                 notify_type=rcpt.notify_type,
                 attachments=email.attachments,
-                route=rule
+                route=rule,
             )
 
-    def _find(self, key: _Key, email: EmailMessage, source: str,
-              login: str | None) -> tuple[str, _SimpleSender] | None:
-        """The first configuration that takes a message, with its key as
-        written in the YAML."""
-        return next(
-            ((sender.name or pattern_key.as_configured(), sender)
-             for (pattern_key, sender) in self.senders
-             if fnmatchcase(key.user, pattern_key.user)
-             and fnmatchcase(key.domain, pattern_key.domain)
-             and sender.match.matches(email, source, login)),
-            None)
+    def _find(
+        self, key: _Key, email: EmailMessage, source: str, login: str | None
+    ) -> tuple[str, _SimpleSender] | None:
+        """Find the first configuration that takes a message.
 
-    def get_sender(self, key: _Key, email: EmailMessage | None = None,
-                   source: str = 'smtp', login: str | None = None) \
-            -> _SimpleSender | None:
+        Returns it with its key as written in the YAML, or None.
+        """
+        return next(
+            (
+                (sender.name or pattern_key.as_configured(), sender)
+                for (pattern_key, sender) in self.senders
+                if fnmatchcase(key.user, pattern_key.user)
+                and fnmatchcase(key.domain, pattern_key.domain)
+                and sender.match.matches(email, source, login)
+            ),
+            None,
+        )
+
+    def get_sender(
+        self,
+        key: _Key,
+        email: EmailMessage | None = None,
+        source: str = 'smtp',
+        login: str | None = None,
+    ) -> _SimpleSender | None:
         """Find a sender by recipient key.
 
         Args:
             key: The recipient key to look up.
-            email: If given, skip senders whose match rules this email does
-                not meet. If None, match rules are ignored.
-            source: The input the message came through ('smtp' or 'api').
+            email: If given, skip senders whose match rules this email
+                does not meet. If None, match rules are ignored.
+            source: The input the message came through ('smtp' or
+                'api').
             login: The login or API token name it was sent with, if any.
         """
         return next(
-            (sender for (pattern_key, sender) in self.senders
-             if fnmatchcase(key.user, pattern_key.user)
-             and fnmatchcase(key.domain, pattern_key.domain)
-             and (email is None or sender.match.matches(email, source, login))),
-            None)
+            (
+                sender
+                for (pattern_key, sender) in self.senders
+                if fnmatchcase(key.user, pattern_key.user)
+                and fnmatchcase(key.domain, pattern_key.domain)
+                and (
+                    email is None or sender.match.matches(email, source, login)
+                )
+            ),
+            None,
+        )
 
-    def explain(self, addr: str, email: EmailMessage, source: str = 'smtp',
-                login: str | None = None) -> typ.List[RouteStep]:
+    def explain(
+        self,
+        addr: str,
+        email: EmailMessage,
+        source: str = 'smtp',
+        login: str | None = None,
+    ) -> typ.List[RouteStep]:
         """Walk the configurations whose key fits an address, in order.
 
-        The last step has no unmet conditions if a configuration takes the
-        message. Raises ValueError for an address MsgFlock can't parse."""
+        The last step has no unmet conditions if a configuration takes
+        the message. Raises ValueError for an address MsgFlock can't
+        parse.
+        """
         rcpt = _parsercpt(addr)
         steps = []
         for pattern_key, sender in self.senders:
-            if not (fnmatchcase(rcpt.key.user, pattern_key.user)
-                    and fnmatchcase(rcpt.key.domain, pattern_key.domain)):
+            if not (
+                fnmatchcase(rcpt.key.user, pattern_key.user)
+                and fnmatchcase(rcpt.key.domain, pattern_key.domain)
+            ):
                 continue
             unmet = sender.match.unmet(email, source, login)
-            steps.append(RouteStep(key=pattern_key.as_configured(), unmet=unmet))
+            steps.append(
+                RouteStep(key=pattern_key.as_configured(), unmet=unmet)
+            )
             if not unmet:
                 break
         return steps
 
 
-def load_from_yaml(logger: Logger, configs_node: dict[str, typ.Any]) -> SimpleRouter:
+def load_from_yaml(
+    logger: Logger, configs_node: dict[str, typ.Any]
+) -> SimpleRouter:
     """Load a simple router from the YAML configs node."""
     if not isinstance(configs_node, dict):
         logger.critical('The configs node is not a YAML mapping')
         raise SystemExit(1)
     router = SimpleRouter(
-        senders=[(_parse_simple_key(logger, key),
-                  _load_simple_sender(logger, key, config))
-                 for key, config in configs_node.items()]
+        senders=[
+            (
+                _parse_simple_key(logger, key),
+                _load_simple_sender(logger, key, config),
+            )
+            for key, config in configs_node.items()
+        ]
     )
     if len(router.senders) < 1:
         logger.critical('No Apprise targets are configured')
         raise SystemExit(1)
-    logger.info('Loaded configuration with %d recipient(s)', len(router.senders))
+    logger.info(
+        'Loaded configuration with %d recipient(s)', len(router.senders)
+    )
     return router
 
 
 def _parse_simple_key(logger: Logger, key: str) -> _Key:
+    """Parse a `configs:` key: a plain name or an email address.
+
+    Exits if the user part has a period, which would clash with the
+    notification type suffix.
+    """
+
     def fatal():
         logger.critical(
             "Invalid config key '%s'; should be a string or an email address "
-            'without periods in the username', key)
+            'without periods in the username',
+            key,
+        )
         raise SystemExit(1)
+
     if '@' in key:
         user, domain = _parseaddrparts(key)
         if not user or not domain or '.' in user:
@@ -324,45 +412,74 @@ def _parse_simple_key(logger: Logger, key: str) -> _Key:
     return _Key(user=key)
 
 
-SAFE_ASSET_KEYS = frozenset({
-    'app_id', 'app_desc', 'app_url', 'theme', 'default_extension',
-    'body_format', 'lang', 'language', 'timezone', 'tz', 'interpret_escapes',
-    'encoding', 'async_mode', 'secure_logging',
-})
-"""Apprise `asset:` keys a recipient may set. Others (such as image paths or
-the storage folder) could make Apprise read or write local files, and the
-configuration can be edited by users who are not admins."""
+SAFE_ASSET_KEYS = frozenset(
+    {
+        'app_id',
+        'app_desc',
+        'app_url',
+        'theme',
+        'default_extension',
+        'body_format',
+        'lang',
+        'language',
+        'timezone',
+        'tz',
+        'interpret_escapes',
+        'encoding',
+        'async_mode',
+        'secure_logging',
+    }
+)
+"""Apprise `asset:` keys a recipient may set.
+
+Others (such as image paths or the storage folder) could make Apprise
+read or write local files, and the configuration can be edited by users
+who are not admins.
+"""
 
 
-def _check_apprise_keys(logger: Logger, key: str, config: dict[str, typ.Any]) -> None:
+def _check_apprise_keys(
+    logger: Logger, key: str, config: dict[str, typ.Any]
+) -> None:
     """Drop Apprise directives that reach outside the recipient."""
     if 'include' in config:
-        logger.warning("Config '%s': 'include' is not supported and was ignored",
-                       key)
+        logger.warning(
+            "Config '%s': 'include' is not supported and was ignored", key
+        )
         config.pop('include')
     asset = config.get('asset')
     if asset is None:
         return
     if not isinstance(asset, dict):
-        logger.warning("Config '%s': 'asset' is not a mapping and was ignored",
-                       key)
+        logger.warning(
+            "Config '%s': 'asset' is not a mapping and was ignored", key
+        )
         config.pop('asset')
         return
     for name in [k for k in asset if str(k) not in SAFE_ASSET_KEYS]:
-        logger.warning("Config '%s': Apprise asset key '%s' is not allowed and "
-                       "was ignored", key, name)
+        logger.warning(
+            "Config '%s': Apprise asset key '%s' is not allowed and "
+            "was ignored",
+            key,
+            name,
+        )
         asset.pop(name)
 
 
 def _load_simple_sender(
-        logger: Logger, key: str, config: dict[str, typ.Any]) -> _SimpleSender:
+    logger: Logger, key: str, config: dict[str, typ.Any]
+) -> _SimpleSender:
+    """Load one `configs:` entry; exits if it is not valid."""
     if not isinstance(config, dict):
         logger.critical("YAML config node '%s' is not a mapping", key)
         raise SystemExit(1)
 
     if 'mailrise' in config:
-        logger.critical("Config '%s' has a 'mailrise:' section; since the rename "
-                        "to MsgFlock it is called 'msgflock:'", key)
+        logger.critical(
+            "Config '%s' has a 'mailrise:' section; since the rename "
+            "to MsgFlock it is called 'msgflock:'",
+            key,
+        )
         raise SystemExit(1)
 
     # Extract MsgFlock-specific values.
@@ -372,10 +489,15 @@ def _load_simple_sender(
     title_template = mr_config.get('title_template', '$subject ($from)')
     body_template = mr_config.get('body_template', '$body')
     body_format = mr_config.get('body_format', None)
-    if not any(body_format == c for c in (None,
-                                          apprise.NotifyFormat.TEXT,
-                                          apprise.NotifyFormat.HTML,
-                                          apprise.NotifyFormat.MARKDOWN)):
+    if not any(
+        body_format == c
+        for c in (
+            None,
+            apprise.NotifyFormat.TEXT,
+            apprise.NotifyFormat.HTML,
+            apprise.NotifyFormat.MARKDOWN,
+        )
+    ):
         logger.critical('Invalid Apprise notification format: %s', body_format)
         raise SystemExit(1)
 
@@ -385,24 +507,30 @@ def _load_simple_sender(
         body_template=Template(body_template),
         body_format=body_format,
         match=_load_match_rules(logger, key, mr_config.get('match')),
-        name=str(key)
+        name=str(key),
     )
 
 
 def _load_match_rules(logger: Logger, key: str, node: typ.Any) -> _MatchRules:
+    """Load the `match:` conditions of a recipient; exits if invalid."""
     if node is None:
         return _MatchRules()
     if not isinstance(node, dict):
-        logger.critical("'match' in YAML config node '%s' is not a mapping", key)
+        logger.critical(
+            "'match' in YAML config node '%s' is not a mapping", key
+        )
         raise SystemExit(1)
     unknown = set(node) - {'from', 'subject', 'input', 'login'}
     if unknown:
         logger.critical(
             "Unknown 'match' option(s) in YAML config node '%s': %s",
-            key, ', '.join(sorted(str(u) for u in unknown)))
+            key,
+            ', '.join(sorted(str(u) for u in unknown)),
+        )
         raise SystemExit(1)
 
     def patterns(field: str) -> typ.List[str]:
+        """Return a `match` field as a list of patterns."""
         value = node.get(field)
         if value is None:
             return []
@@ -411,16 +539,27 @@ def _load_match_rules(logger: Logger, key: str, node: typ.Any) -> _MatchRules:
         if isinstance(value, list) and all(isinstance(v, str) for v in value):
             return value
         logger.critical(
-            "'match.%s' in YAML config node '%s' must be a string or a list of "
-            'strings', field, key)
+            "'match.%s' in YAML config node '%s' must be a string or a "
+            'list of strings',
+            field,
+            key,
+        )
         raise SystemExit(1)
 
     inputs = [i.lower() for i in patterns('input')]
     bad = [i for i in inputs if i not in INPUTS]
     if bad:
         logger.critical(
-            "'match.input' in YAML config node '%s' must be one of %s, not: %s",
-            key, ', '.join(INPUTS), ', '.join(bad))
+            "'match.input' in YAML config node '%s' must be one of %s, "
+            'not: %s',
+            key,
+            ', '.join(INPUTS),
+            ', '.join(bad),
+        )
         raise SystemExit(1)
-    return _MatchRules(from_=patterns('from'), subject=patterns('subject'),
-                       input=inputs, login=patterns('login'))
+    return _MatchRules(
+        from_=patterns('from'),
+        subject=patterns('subject'),
+        input=inputs,
+        login=patterns('login'),
+    )

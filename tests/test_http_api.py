@@ -1,6 +1,4 @@
-"""
-Tests for the Apprise-API-compatible HTTP input.
-"""
+"""Tests for the Apprise-API-compatible HTTP input."""
 
 import base64
 import logging
@@ -79,7 +77,9 @@ def test_config_loading() -> None:
     with pytest.raises(SystemExit):
         _config('smtp: {enabled: false}\nconfigs: {a: {urls: [json://x]}}')
     with pytest.raises(SystemExit):
-        _config('http: {tls: {certfile: a.pem}}\nconfigs: {a: {urls: [json://x]}}')
+        _config(
+            'http: {tls: {certfile: a.pem}}\nconfigs: {a: {urls: [json://x]}}'
+        )
 
 
 def test_status_and_auth(sent: list[AppriseNotification]) -> None:
@@ -89,18 +89,24 @@ def test_status_and_auth(sent: list[AppriseNotification]) -> None:
     assert client.post('/notify/alerts', json={'body': 'x'}).status_code == 401
     bad = {'Authorization': 'Bearer nope'}
     assert (
-        client.post('/notify/alerts', json={'body': 'x'}, headers=bad).status_code
+        client.post(
+            '/notify/alerts', json={'body': 'x'}, headers=bad
+        ).status_code
         == 401
     )
-    res = client.post('/notify/alerts', json={'body': 'x'}, auth=('alice', 'secret'))
+    res = client.post(
+        '/notify/alerts', json={'body': 'x'}, auth=('alice', 'secret')
+    )
     assert res.status_code == 200, res.text
-    res = client.post('/notify/alerts', json={'body': 'x'}, auth=('alice', 'wrong'))
+    res = client.post(
+        '/notify/alerts', json={'body': 'x'}, auth=('alice', 'wrong')
+    )
     assert res.status_code == 401
     assert len(sent) == 1
 
 
 def test_json_notify(sent: list[AppriseNotification]) -> None:
-    """A JSON request becomes a notification through the recipient's config."""
+    """A JSON request becomes a notification via the recipient."""
     client = _client(_config())
     res = client.post(
         '/notify/alerts',
@@ -112,7 +118,10 @@ def test_json_notify(sent: list[AppriseNotification]) -> None:
             'format': 'markdown',
             'tag': 'ops',
             'attachments': [
-                {'filename': 'a.txt', 'base64': base64.b64encode(b'hello').decode()}
+                {
+                    'filename': 'a.txt',
+                    'base64': base64.b64encode(b'hello').decode(),
+                }
             ],
         },
     )
@@ -128,7 +137,7 @@ def test_json_notify(sent: list[AppriseNotification]) -> None:
 
 
 def test_form_and_header_notify(sent: list[AppriseNotification]) -> None:
-    """Form posts, multipart files and the X-Apprise-Config-ID header work."""
+    """Form posts, multipart files and X-Apprise-Config-ID work."""
     client = _client(_config())
     res = client.post(
         '/notify',
@@ -144,8 +153,12 @@ def test_form_and_header_notify(sent: list[AppriseNotification]) -> None:
 def test_routing_filters_apply(sent: list[AppriseNotification]) -> None:
     """The title is matched like an email subject, with fall-through."""
     client = _client(_config())
-    client.post('/notify/cameras', headers=AUTH, json={'title': 'motion!', 'body': 'b'})
-    client.post('/notify/cameras', headers=AUTH, json={'title': 'other', 'body': 'b'})
+    client.post(
+        '/notify/cameras', headers=AUTH, json={'title': 'motion!', 'body': 'b'}
+    )
+    client.post(
+        '/notify/cameras', headers=AUTH, json={'title': 'other', 'body': 'b'}
+    )
     assert 'json://localhost' in sent[0].config
     assert 'json://otherhost' in sent[1].config
 
@@ -154,17 +167,24 @@ def test_errors(sent: list[AppriseNotification]) -> None:
     """Bad requests get clear errors and send nothing."""
     client = _client(_config())
     assert (
-        client.post('/notify/nobody', headers=AUTH, json={'body': 'b'}).status_code
+        client.post(
+            '/notify/nobody', headers=AUTH, json={'body': 'b'}
+        ).status_code
         == 404
     )
-    assert client.post('/notify/alerts', headers=AUTH, json={}).status_code == 400
+    assert (
+        client.post('/notify/alerts', headers=AUTH, json={}).status_code == 400
+    )
     assert (
         client.post(
             '/notify/alerts', headers=AUTH, json={'body': 'b', 'type': 'bogus'}
         ).status_code
         == 400
     )
-    assert client.post('/notify', headers=AUTH, json={'body': 'b'}).status_code == 400
+    assert (
+        client.post('/notify', headers=AUTH, json={'body': 'b'}).status_code
+        == 400
+    )
     assert (
         client.post(
             '/notify/alerts',
@@ -177,10 +197,11 @@ def test_errors(sent: list[AppriseNotification]) -> None:
 
 
 def test_no_auth_configured(sent: list[AppriseNotification]) -> None:
-    """Without logins or tokens, the API is open (like SMTP without auth)."""
+    """Without logins or tokens, the API is open (like SMTP)."""
     config = _config(
         CONFIG.replace(
-            '  auth:\n    basic:\n      alice: secret\n' '    tokens: [tok123]\n', ''
+            '  auth:\n    basic:\n      alice: secret\n    tokens: [tok123]\n',
+            '',
         )
     )
     assert config.http is not None and not config.http.auth_required
@@ -189,7 +210,7 @@ def test_no_auth_configured(sent: list[AppriseNotification]) -> None:
 
 
 def test_routing_by_api_login(sent: list[AppriseNotification]) -> None:
-    """API requests route on input and on the login or token name used."""
+    """API requests route on input and on the login or token name."""
     config = _config("""
 http:
   auth:

@@ -1,6 +1,4 @@
-"""
-Tests for user accounts, roles, OpenID Connect and trusted proxy headers.
-"""
+"""Tests for accounts, roles, OpenID Connect and proxy headers."""
 
 import base64
 import hashlib
@@ -79,11 +77,17 @@ def _app(tmp_path: Path, **kw: typ.Any) -> typ.Any:
     return create_app(settings)
 
 
-def _login(client: TestClient, name: str = 'admin', password: str = PASSWORD) -> str:
+def _login(
+    client: TestClient, name: str = 'admin', password: str = PASSWORD
+) -> str:
     page = client.get('/login')
     res = client.post(
         '/login',
-        data={'csrf': _csrf(page.text), 'username': name, 'password': password},
+        data={
+            'csrf': _csrf(page.text),
+            'username': name,
+            'password': password,
+        },
     )
     assert res.status_code == 200, res.text
     return _csrf(res.text)
@@ -93,8 +97,13 @@ def _add_user(client: TestClient, csrf: str, name: str, role: str) -> None:
     res = client.post(
         '/users',
         data={
-            'csrf': csrf, 'action': 'add', 'name': name, 'role': role,
-            'source': 'local', 'password': OTHER, 'confirm': OTHER,
+            'csrf': csrf,
+            'action': 'add',
+            'name': name,
+            'role': role,
+            'source': 'local',
+            'password': OTHER,
+            'confirm': OTHER,
         },
     )
     assert res.status_code == 200 and f'"{name}"' in res.text, res.text
@@ -106,8 +115,11 @@ def test_migrates_single_admin(tmp_path: Path) -> None:
     data.mkdir()
     (data / 'admin.json').write_text(
         json.dumps(
-            {'username': 'carlos', 'hash': PasswordHasher().hash(PASSWORD),
-             'changed': 100}
+            {
+                'username': 'carlos',
+                'hash': PasswordHasher().hash(PASSWORD),
+                'changed': 100,
+            }
         )
     )
     app = _app(tmp_path, admin_password='')
@@ -121,7 +133,11 @@ def test_migrates_single_admin(tmp_path: Path) -> None:
 
 
 def test_roles(tmp_path: Path) -> None:
-    """Viewers only read, without secrets; editors edit; admins manage users."""
+    """Check what each role may do.
+
+    Viewers only read, without secrets; editors edit; admins manage
+    users.
+    """
     app = _app(tmp_path)
     with TestClient(app) as admin:
         csrf = _login(admin)
@@ -136,9 +152,19 @@ def test_roles(tmp_path: Path) -> None:
         assert 'discord://' in page.text and 'Add a recipient' not in page.text
         page = viewer.get('/recipients/edit?key=alerts')
         assert page.status_code == 200
-        assert 'secret-webhook-token' not in page.text and 'view-only' in page.text
+        assert (
+            'secret-webhook-token' not in page.text
+            and 'view-only' in page.text
+        )
         assert viewer.get('/server').status_code == 200
-        for path in ('/yaml', '/logins', '/backups', '/download', '/users', '/signin'):
+        for path in (
+            '/yaml',
+            '/logins',
+            '/backups',
+            '/download',
+            '/users',
+            '/signin',
+        ):
             assert viewer.get(path).status_code == 403, path
         assert viewer.get('/api/services').status_code == 403
         res = viewer.post(
@@ -158,15 +184,26 @@ def test_roles(tmp_path: Path) -> None:
 
 
 def test_user_admin_rules(tmp_path: Path) -> None:
-    """The last admin stays; role changes apply at once; disabling signs out."""
+    """Check admin safeguards and account changes.
+
+    The last admin stays; role changes apply at once; disabling signs
+    out.
+    """
     app = _app(tmp_path)
     with TestClient(app) as admin, TestClient(app) as other:
         csrf = _login(admin)
         res = admin.post(
             '/users',
-            data={'csrf': csrf, 'action': 'role', 'name': 'admin', 'role': 'editor'},
+            data={
+                'csrf': csrf,
+                'action': 'role',
+                'name': 'admin',
+                'role': 'editor',
+            },
         )
-        assert res.status_code == 400 and 'at least one enabled admin' in res.text
+        assert (
+            res.status_code == 400 and 'at least one enabled admin' in res.text
+        )
         res = admin.post(
             '/users', data={'csrf': csrf, 'action': 'delete', 'name': 'admin'}
         )
@@ -177,18 +214,29 @@ def test_user_admin_rules(tmp_path: Path) -> None:
         assert other.get('/yaml').status_code == 200
         admin.post(
             '/users',
-            data={'csrf': csrf, 'action': 'role', 'name': 'ed', 'role': 'viewer'},
+            data={
+                'csrf': csrf,
+                'action': 'role',
+                'name': 'ed',
+                'role': 'viewer',
+            },
         )
         # A new role applies to open sessions at once.
         assert other.get('/yaml').status_code == 403
         assert other.get('/recipients').status_code == 200
 
-        admin.post('/users', data={'csrf': csrf, 'action': 'disable', 'name': 'ed'})
+        admin.post(
+            '/users', data={'csrf': csrf, 'action': 'disable', 'name': 'ed'}
+        )
         assert other.get('/', follow_redirects=False).status_code == 303
         page = other.get('/login')
         res = other.post(
             '/login',
-            data={'csrf': _csrf(page.text), 'username': 'ed', 'password': OTHER},
+            data={
+                'csrf': _csrf(page.text),
+                'username': 'ed',
+                'password': OTHER,
+            },
         )
         assert res.status_code == 401
 
@@ -209,9 +257,13 @@ def test_signin_settings_show_env_overrides(
         res = client.post(
             '/signin',
             data={
-                'csrf': csrf, 'local_login': 'on', 'oidc_enabled': 'on',
-                'oidc_issuer': 'https://idp.example', 'oidc_client_id': 'ignored',
-                'oidc_scopes': 'openid groups', 'oidc_groups_claim': 'groups',
+                'csrf': csrf,
+                'local_login': 'on',
+                'oidc_enabled': 'on',
+                'oidc_issuer': 'https://idp.example',
+                'oidc_client_id': 'ignored',
+                'oidc_scopes': 'openid groups',
+                'oidc_groups_claim': 'groups',
                 'oidc_username_claim': 'preferred_username',
                 'header_user': 'Remote-User',
             },
@@ -223,7 +275,8 @@ def test_signin_settings_show_env_overrides(
         assert 'oidc_client_secret' not in saved
 
         res = client.post(
-            '/signin', data={'csrf': csrf, 'header_enabled': 'on', 'local_login': 'on'}
+            '/signin',
+            data={'csrf': csrf, 'header_enabled': 'on', 'local_login': 'on'},
         )
         assert res.status_code == 400 and 'proxies' in res.text
         res = client.post('/signin', data={'csrf': csrf})
@@ -237,7 +290,9 @@ def _header_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('MSGFLOCK_WEB_VIEWER_GROUPS', 'Family, Friends')
 
 
-def test_trusted_headers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_trusted_headers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Proxy headers sign people in, only from trusted proxies."""
     _header_env(monkeypatch)
     app = _app(tmp_path)
@@ -247,17 +302,24 @@ def test_trusted_headers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
         assert res.status_code == 200 and 'bob' in res.text
         # The group decides the role at every request.
         res = proxy.get(
-            '/users', headers={'Remote-User': 'bob', 'Remote-Groups': 'friends'}
+            '/users',
+            headers={'Remote-User': 'bob', 'Remote-Groups': 'friends'},
         )
         assert res.status_code == 403
-        assert proxy.get('/recipients', headers={'Remote-User': 'bob',
-                                                 'Remote-Groups': 'friends'}
-                         ).status_code == 200
+        assert (
+            proxy.get(
+                '/recipients',
+                headers={'Remote-User': 'bob', 'Remote-Groups': 'friends'},
+            ).status_code
+            == 200
+        )
         # Without the header the proxy session ends.
         res = proxy.get('/', follow_redirects=False)
         assert res.status_code == 303
         # Someone in no mapped group gets no access.
-        res = proxy.get('/', headers={'Remote-User': 'eve', 'Remote-Groups': 'x'})
+        res = proxy.get(
+            '/', headers={'Remote-User': 'eve', 'Remote-Groups': 'x'}
+        )
         assert res.status_code == 403 and 'no access' in res.text.lower()
     user = UserStore(tmp_path / 'data').get('bob')
     assert user is not None and user.source == 'header'
@@ -270,15 +332,21 @@ def test_trusted_headers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
 def test_forwarded_for_does_not_fake_the_proxy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """X-Forwarded-For from a trusted forwarder doesn't make a request look
-    like it came from the header proxy."""
+    """Check X-Forwarded-For can't pose as the header proxy.
+
+    A forwarded address from a trusted forwarder doesn't make a request
+    look like it came from the header proxy.
+    """
     _header_env(monkeypatch)
     app = _app(tmp_path, forwarded_allow_ips='192.168.1.9')
     with TestClient(app, client=('192.168.1.9', 1)) as client:
         res = client.get(
             '/',
-            headers={'Remote-User': 'bob', 'Remote-Groups': 'admins',
-                     'X-Forwarded-For': '10.0.0.5'},
+            headers={
+                'Remote-User': 'bob',
+                'Remote-Groups': 'admins',
+                'X-Forwarded-For': '10.0.0.5',
+            },
             follow_redirects=False,
         )
         assert res.status_code == 303
@@ -287,7 +355,7 @@ def test_forwarded_for_does_not_fake_the_proxy(
 def test_password_login_can_be_turned_off(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With password sign-in off, the form is gone and posts are refused."""
+    """With password sign-in off, the form is gone and posts fail."""
     _header_env(monkeypatch)
     monkeypatch.setenv('MSGFLOCK_WEB_LOCAL_LOGIN', 'off')
     app = _app(tmp_path)
@@ -296,12 +364,18 @@ def test_password_login_can_be_turned_off(
         assert 'name="password"' not in page.text
         res = client.post(
             '/login',
-            data={'csrf': _csrf(page.text), 'username': 'admin', 'password': PASSWORD},
+            data={
+                'csrf': _csrf(page.text),
+                'username': 'admin',
+                'password': PASSWORD,
+            },
         )
         assert res.status_code == 403
 
 
-def test_admin_reset_from_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_admin_reset_from_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """MSGFLOCK_WEB_ADMIN_RESET sets the admin password again."""
     _app(tmp_path)
     monkeypatch.setenv('MSGFLOCK_WEB_ADMIN_RESET', '1')
@@ -316,7 +390,7 @@ ISSUER = 'https://idp.example/app'
 
 
 class FakeProvider:
-    """An OpenID Connect provider answering through httpx.MockTransport."""
+    """An OpenID Connect provider behind httpx.MockTransport."""
 
     def __init__(self) -> None:
         self.key = RSAKey.generate_key(2048, parameters={'kid': 'k1'})
@@ -328,16 +402,21 @@ class FakeProvider:
     def handler(self, request: httpx.Request) -> httpx.Response:
         url = str(request.url)
         if url == ISSUER + '/.well-known/openid-configuration':
-            return httpx.Response(200, json={
-                'issuer': ISSUER,
-                'authorization_endpoint': ISSUER + '/authorize',
-                'token_endpoint': ISSUER + '/token',
-                'jwks_uri': ISSUER + '/jwks',
-                'userinfo_endpoint': ISSUER + '/userinfo',
-                'id_token_signing_alg_values_supported': ['RS256'],
-            })
+            return httpx.Response(
+                200,
+                json={
+                    'issuer': ISSUER,
+                    'authorization_endpoint': ISSUER + '/authorize',
+                    'token_endpoint': ISSUER + '/token',
+                    'jwks_uri': ISSUER + '/jwks',
+                    'userinfo_endpoint': ISSUER + '/userinfo',
+                    'id_token_signing_alg_values_supported': ['RS256'],
+                },
+            )
         if url == ISSUER + '/jwks':
-            return httpx.Response(200, json={'keys': [self.key.as_dict(private=False)]})
+            return httpx.Response(
+                200, json={'keys': [self.key.as_dict(private=False)]}
+            )
         if url == ISSUER + '/token':
             form = parse_qs(request.content.decode())
             self.token_requests.append(form)
@@ -348,17 +427,27 @@ class FakeProvider:
                 return httpx.Response(400, json={'error': 'invalid_grant'})
             now = int(time.time())
             claims = {
-                'iss': ISSUER, 'aud': 'msgflock', 'sub': 'u-1', 'iat': now,
-                'exp': now + 300, 'nonce': self.nonce,
+                'iss': ISSUER,
+                'aud': 'msgflock',
+                'sub': 'u-1',
+                'iat': now,
+                'exp': now + 300,
+                'nonce': self.nonce,
             }
             claims.update(self.claims)
             token = jwt.encode({'alg': 'RS256', 'kid': 'k1'}, claims, self.key)
             return httpx.Response(
                 200,
-                json={'id_token': token, 'access_token': 'at', 'token_type': 'Bearer'},
+                json={
+                    'id_token': token,
+                    'access_token': 'at',
+                    'token_type': 'Bearer',
+                },
             )
         if url == ISSUER + '/userinfo':
-            return httpx.Response(200, json={'sub': 'u-1', 'groups': ['mail-admins']})
+            return httpx.Response(
+                200, json={'sub': 'u-1', 'groups': ['mail-admins']}
+            )
         return httpx.Response(404)
 
 
@@ -394,14 +483,19 @@ def test_oidc_sign_in(oidc: typ.Any) -> None:
     """A user in the admin group signs in and becomes an admin."""
     client, provider = oidc
     assert 'Sign in with Authentik' in client.get('/login').text
-    provider.claims = {'preferred_username': 'carol', 'email': 'c@example.com',
-                       'groups': ['Mail-Admins']}
+    provider.claims = {
+        'preferred_username': 'carol',
+        'email': 'c@example.com',
+        'groups': ['Mail-Admins'],
+    }
     state = _start(client, provider)
     res = client.get(f'/auth/oidc/callback?code=good-code&state={state}')
     assert res.status_code == 200 and 'http-equiv="refresh"' in res.text
     page = client.get('/users')
     assert page.status_code == 200 and 'carol' in page.text
-    assert provider.token_requests[0].get('client_secret') is None  # sent as basic
+    assert (
+        provider.token_requests[0].get('client_secret') is None
+    )  # sent as basic
 
 
 def test_oidc_groups_from_userinfo(oidc: typ.Any) -> None:
@@ -423,7 +517,10 @@ def test_oidc_refusals(oidc: typ.Any) -> None:
 
     state = _start(client, provider)
     provider.nonce = 'other'
-    provider.claims = {'preferred_username': 'carol', 'groups': ['mail-admins']}
+    provider.claims = {
+        'preferred_username': 'carol',
+        'groups': ['mail-admins'],
+    }
     res = client.get(f'/auth/oidc/callback?code=good-code&state={state}')
     assert res.status_code == 400 and 'not valid' in res.text
 
@@ -432,45 +529,77 @@ def test_oidc_refusals(oidc: typ.Any) -> None:
     res = client.get(f'/auth/oidc/callback?code=good-code&state={state}')
     assert res.status_code == 403 and 'no access' in res.text.lower()
 
-    # A provider user cannot take over a password account of the same name.
+    # A provider user cannot take over a password account of the same
+    # name.
     state = _start(client, provider)
-    provider.claims = {'preferred_username': 'admin', 'groups': ['mail-admins']}
+    provider.claims = {
+        'preferred_username': 'admin',
+        'groups': ['mail-admins'],
+    }
     res = client.get(f'/auth/oidc/callback?code=good-code&state={state}')
     assert res.status_code == 403 and 'password account' in res.text
 
 
-def _oidc_sign_in(client: TestClient, provider: FakeProvider,
-                  claims: dict[str, typ.Any]) -> typ.Any:
+def _oidc_sign_in(
+    client: TestClient, provider: FakeProvider, claims: dict[str, typ.Any]
+) -> typ.Any:
     state = _start(client, provider)
     provider.claims = claims
     return client.get(f'/auth/oidc/callback?code=good-code&state={state}')
 
 
-def test_oidc_account_is_tied_to_its_subject(oidc: typ.Any, tmp_path: Path) -> None:
-    """Another provider user who takes the same user name cannot sign in as
-    the account; the same user under a new name keeps their account."""
+def test_oidc_account_is_tied_to_its_subject(
+    oidc: typ.Any, tmp_path: Path
+) -> None:
+    """Check accounts are tied to the provider's user, not the name.
+
+    Another provider user who takes the same user name cannot sign in as
+    the account; the same user under a new name keeps their account.
+    """
     client, provider = oidc
-    res = _oidc_sign_in(client, provider, {
-        'preferred_username': 'carol', 'groups': ['mail-admins'], 'sub': 'u-1'})
+    res = _oidc_sign_in(
+        client,
+        provider,
+        {
+            'preferred_username': 'carol',
+            'groups': ['mail-admins'],
+            'sub': 'u-1',
+        },
+    )
     assert res.status_code == 200
     user = UserStore(tmp_path / 'data').get('carol')
     assert user is not None and user.subject == f'{ISSUER} u-1'
     client.cookies.clear()
 
-    res = _oidc_sign_in(client, provider, {
-        'preferred_username': 'carol', 'groups': ['mail-admins'], 'sub': 'u-2'})
+    res = _oidc_sign_in(
+        client,
+        provider,
+        {
+            'preferred_username': 'carol',
+            'groups': ['mail-admins'],
+            'sub': 'u-2',
+        },
+    )
     assert res.status_code == 403 and 'another single sign-on' in res.text
     assert client.get('/', follow_redirects=False).status_code == 303
 
     # Renamed at the provider: still the same account.
-    res = _oidc_sign_in(client, provider, {
-        'preferred_username': 'caroline', 'groups': ['mail-admins'], 'sub': 'u-1'})
+    res = _oidc_sign_in(
+        client,
+        provider,
+        {
+            'preferred_username': 'caroline',
+            'groups': ['mail-admins'],
+            'sub': 'u-1',
+        },
+    )
     assert res.status_code == 200
     assert client.get('/users').status_code == 200
     store = UserStore(tmp_path / 'data')
     assert store.get('caroline') is None
 
-    # An admin can unlink the account, and the next sign-in ties it again.
+    # An admin can unlink the account, and the next sign-in ties it
+    # again.
     store.unlink('carol')
     assert store.get('carol').subject == ''  # type: ignore[union-attr]
 
@@ -478,18 +607,35 @@ def test_oidc_account_is_tied_to_its_subject(oidc: typ.Any, tmp_path: Path) -> N
 def test_oidc_unverified_email_is_not_a_user_name(oidc: typ.Any) -> None:
     """The email fallback needs email_verified."""
     client, provider = oidc
-    res = _oidc_sign_in(client, provider, {
-        'email': 'admin@example.com', 'groups': ['mail-admins'], 'sub': 'u-3'})
+    res = _oidc_sign_in(
+        client,
+        provider,
+        {
+            'email': 'admin@example.com',
+            'groups': ['mail-admins'],
+            'sub': 'u-3',
+        },
+    )
     assert res.status_code == 400 and 'not verified' in res.text
-    res = _oidc_sign_in(client, provider, {
-        'email': 'eve@example.com', 'email_verified': True,
-        'groups': ['mail-admins'], 'sub': 'u-3'})
+    res = _oidc_sign_in(
+        client,
+        provider,
+        {
+            'email': 'eve@example.com',
+            'email_verified': True,
+            'groups': ['mail-admins'],
+            'sub': 'u-3',
+        },
+    )
     assert res.status_code == 200
 
 
 def test_sso_account_cannot_switch_source(tmp_path: Path) -> None:
-    """A proxy header account cannot be claimed through OpenID Connect, and
-    the other way round."""
+    """Check SSO accounts can't be claimed through the other method.
+
+    A proxy header account cannot be claimed through OpenID Connect,
+    and the other way round.
+    """
     store = UserStore(tmp_path)
     store.add_external('hank', 'admin', 'header')
     with pytest.raises(PermissionError, match='proxy header'):
@@ -502,8 +648,11 @@ def test_sso_account_cannot_switch_source(tmp_path: Path) -> None:
 
 
 def test_sign_out_ends_copied_sessions(tmp_path: Path) -> None:
-    """A copy of the session cookie stops working once the user signs out,
-    and a password change ends sessions started the same second."""
+    """Check signing out and password changes end sessions.
+
+    A copy of the session cookie stops working once the user signs out,
+    and a password change ends sessions started the same second.
+    """
     app = _app(tmp_path)
     with TestClient(app) as client, TestClient(app) as thief:
         _login(client)
@@ -516,30 +665,54 @@ def test_sign_out_ends_copied_sessions(tmp_path: Path) -> None:
         csrf = _login(client)
         thief.cookies.clear()
         _login(thief)
-        res = client.post('/account', data={
-            'csrf': csrf, 'current': PASSWORD, 'password': OTHER, 'confirm': OTHER})
+        res = client.post(
+            '/account',
+            data={
+                'csrf': csrf,
+                'current': PASSWORD,
+                'password': OTHER,
+                'confirm': OTHER,
+            },
+        )
         assert res.status_code == 200
         assert client.get('/', follow_redirects=False).status_code == 200
         assert thief.get('/', follow_redirects=False).status_code == 303
 
 
 def test_login_throttle_counts_per_account(tmp_path: Path) -> None:
-    """Failed logins for one user name lock it briefly, whatever the address."""
+    """Check failed logins lock a user name, whatever the address."""
     app = _app(tmp_path, forwarded_allow_ips='*')
     with TestClient(app) as client:
         for i in range(10):
             page = client.get('/login')
-            client.post('/login', data={
-                'csrf': _csrf(page.text), 'username': 'admin',
-                'password': f'wrong {i}'},
-                headers={'X-Forwarded-For': f'10.0.0.{i}'})
+            client.post(
+                '/login',
+                data={
+                    'csrf': _csrf(page.text),
+                    'username': 'admin',
+                    'password': f'wrong {i}',
+                },
+                headers={'X-Forwarded-For': f'10.0.0.{i}'},
+            )
         page = client.get('/login')
-        res = client.post('/login', data={
-            'csrf': _csrf(page.text), 'username': 'admin', 'password': PASSWORD},
-            headers={'X-Forwarded-For': '10.0.1.1'})
+        res = client.post(
+            '/login',
+            data={
+                'csrf': _csrf(page.text),
+                'username': 'admin',
+                'password': PASSWORD,
+            },
+            headers={'X-Forwarded-For': '10.0.1.1'},
+        )
         assert res.status_code == 429
         # Another account from that address is not affected.
-        res = client.post('/login', data={
-            'csrf': _csrf(page.text), 'username': 'other', 'password': PASSWORD},
-            headers={'X-Forwarded-For': '10.0.1.1'})
+        res = client.post(
+            '/login',
+            data={
+                'csrf': _csrf(page.text),
+                'username': 'other',
+                'password': PASSWORD,
+            },
+            headers={'X-Forwarded-For': '10.0.1.1'},
+        )
         assert res.status_code == 401

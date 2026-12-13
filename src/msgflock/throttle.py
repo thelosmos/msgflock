@@ -1,6 +1,6 @@
-"""
-Limits on failed sign-in attempts, shared by the SMTP input, the HTTP API and
-the web interface.
+"""Limits on failed sign-in attempts.
+
+They are shared by the SMTP input, the HTTP API and the web interface.
 """
 
 from __future__ import annotations
@@ -11,12 +11,13 @@ from collections import OrderedDict
 
 
 class Throttle:
-    """Counts failed attempts per key (a client address or a login name) and
-    locks a key out for a while once it has failed too often.
+    """Count failed attempts per key and lock out keys that fail often.
 
-    The tables are bounded: when they are full, the keys that were seen least
-    recently are forgotten first, so a flood of new keys cannot reset the
-    count of a key that is being attacked right now.
+    A key is a client address or a login name.
+
+    The tables are bounded: when they are full, the keys that were seen
+    least recently are forgotten first, so a flood of new keys cannot
+    reset the count of a key that is being attacked right now.
     """
 
     def __init__(
@@ -26,6 +27,15 @@ class Throttle:
         lockout: float = 300.0,
         max_keys: int = 10000,
     ) -> None:
+        """Set the limits.
+
+        Args:
+            max_failures: Failures within `window` seconds that lock a
+                key out.
+            window: How long a failure counts, in seconds.
+            lockout: How long a locked-out key must wait, in seconds.
+            max_keys: How many keys each table holds at most.
+        """
         self.max_failures = max_failures
         self.window = window
         self.lockout = lockout
@@ -48,7 +58,9 @@ class Throttle:
         """Record a failed attempt."""
         now = time.monotonic()
         with self._lock:
-            recent = [t for t in self._failures.pop(key, []) if now - t < self.window]
+            recent = [
+                t for t in self._failures.pop(key, []) if now - t < self.window
+            ]
             recent.append(now)
             if len(recent) >= self.max_failures:
                 self._locked.pop(key, None)

@@ -2,8 +2,8 @@
 Reading, editing, validating and saving MsgFlock configuration files.
 
 The file is kept as a plain dictionary so that keys the forms don't know
-about survive a round trip. `!env_var` tags are preserved as :class:`EnvVar`
-values rather than being resolved.
+about survive a round trip. `!env_var` tags are preserved as
+:class:`EnvVar` values rather than being resolved.
 """
 
 from __future__ import annotations
@@ -43,18 +43,20 @@ class EnvVar:
     default: typ.Optional[str] = None
 
     def __str__(self) -> str:
-        return f'!env_var {self.name}' + (f' {self.default}' if self.default else '')
+        return f'!env_var {self.name}' + (
+            f' {self.default}' if self.default else ''
+        )
 
     @staticmethod
     def parse(text: str) -> typ.Optional[EnvVar]:
-        """Turn '!env_var NAME [default]' typed into a form field into an EnvVar."""
+        """Turn '!env_var NAME [default]' in a field into an EnvVar."""
         parts = text.strip().split(maxsplit=2)
         if len(parts) < 2 or parts[0] != '!env_var':
             return None
         return EnvVar(parts[1], parts[2] if len(parts) > 2 else None)
 
     def placeholder(self) -> str:
-        """A stand-in value used when validating without the real environment."""
+        """Return a stand-in value for checks without the env."""
         return self.default or f'env-{self.name}'
 
 
@@ -65,15 +67,21 @@ class _Loader(yaml.SafeLoader):  # pylint: disable=too-many-ancestors
 def _env_constructor(loader: yaml.SafeLoader, node: yaml.nodes.Node) -> EnvVar:
     value = str(loader.construct_scalar(typ.cast(yaml.ScalarNode, node)))
     parts = value.split(maxsplit=1)
-    return EnvVar(parts[0] if parts else '', parts[1] if len(parts) > 1 else None)
+    return EnvVar(
+        parts[0] if parts else '', parts[1] if len(parts) > 1 else None
+    )
 
 
 _Loader.add_constructor('!env_var', _env_constructor)
 
 
 class _Dumper(yaml.SafeDumper):  # pylint: disable=too-many-ancestors
+    """A YAML dumper that writes EnvVars as plain `!env_var` tags."""
+
     def choose_scalar_style(self):
-        # Write `!env_var NAME` rather than `!env_var 'NAME'` when possible.
+        """Choose the plain style for `!env_var` tags when possible."""
+        # Write `!env_var NAME` rather than `!env_var 'NAME'` when
+        # possible.
         event = typ.cast(yaml.ScalarEvent, self.event)
         if event.tag == '!env_var':
             if self.analysis is None:
@@ -102,8 +110,10 @@ _Dumper.add_representer(str, _str_representer)
 
 
 def parse_yaml(text: str) -> typ.Any:
-    """Parse YAML, keeping `!env_var` tags. Uses a SafeLoader subclass, so no
-    Python objects can be constructed."""
+    """Parse YAML, keeping `!env_var` tags.
+
+    Uses a SafeLoader subclass, so no Python objects can be constructed.
+    """
     loader = _Loader(text)
     try:
         return loader.get_single_data()
@@ -112,7 +122,7 @@ def parse_yaml(text: str) -> typ.Any:
 
 
 def dump_yaml(data: typ.Any) -> str:
-    """Serialize to YAML, writing EnvVar values back as `!env_var` tags."""
+    """Serialize to YAML, writing EnvVar values as `!env_var` tags."""
     return yaml.dump(
         data,
         Dumper=_Dumper,
@@ -124,7 +134,7 @@ def dump_yaml(data: typ.Any) -> str:
 
 
 def from_field(text: str) -> typ.Any:
-    """Convert a form field to a config value: '!env_var X' becomes an EnvVar."""
+    """Convert a form field to a config value ('!env_var X': EnvVar)."""
     return EnvVar.parse(text) or text
 
 
@@ -153,13 +163,15 @@ class UrlEntry:
     options: dict[str, typ.Any] = field(default_factory=dict)
 
     def to_yaml(self) -> typ.Any:
-        """The entry as it appears in an Apprise `urls:` list."""
+        """Return the entry as it appears in an Apprise `urls:` list."""
         opts = dict(self.options)
         if self.tags:
             opts['tag'] = ', '.join(self.tags)
         if not opts:
             return self.url
-        return {self.url if isinstance(self.url, str) else str(self.url): [opts]}
+        return {
+            self.url if isinstance(self.url, str) else str(self.url): [opts]
+        }
 
 
 MATCH_FIELDS = ('from', 'subject', 'input', 'login')
@@ -171,15 +183,19 @@ class Recipient:
     """A MsgFlock `configs:` entry.
 
     Attributes:
-        key: The recipient name or `user@domain` pattern (wildcards allowed).
+        key: The recipient name or `user@domain` pattern (wildcards
+            allowed).
         urls: Apprise URLs to notify.
         title_template: Template for notification titles.
         body_template: Template for notification bodies.
         body_format: '', 'text', 'html' or 'markdown'.
-        extra: Other Apprise YAML keys (version, tag, asset, include...).
-        match_from: Sender address patterns this recipient is limited to.
+        extra: Other Apprise YAML keys (version, tag, asset,
+            include...).
+        match_from: Sender address patterns this recipient is limited
+            to.
         match_subject: Subject patterns this recipient is limited to.
-        match_input: Inputs ('smtp', 'api') this recipient is limited to.
+        match_input: Inputs ('smtp', 'api') this recipient is limited
+            to.
         match_login: Login or API token name patterns it is limited to.
         msgflock_extra: Other keys under `msgflock:`, kept as they were.
     """
@@ -205,7 +221,9 @@ class Recipient:
         match = mr_cfg.get('match')
         match = dict(match) if isinstance(match, dict) else {}
         known = ('title_template', 'body_template', 'body_format')
-        mr_extra = {k: v for k, v in mr_cfg.items() if k not in known + ('match',)}
+        mr_extra = {
+            k: v for k, v in mr_cfg.items() if k not in known + ('match',)
+        }
         match_extra = {k: v for k, v in match.items() if k not in MATCH_FIELDS}
         if match_extra:
             mr_extra['match'] = match_extra
@@ -231,7 +249,7 @@ class Recipient:
         )
 
     def to_yaml(self) -> dict[str, typ.Any]:
-        """The recipient as a YAML node."""
+        """Return the recipient as a YAML node."""
         node: dict[str, typ.Any] = {}
         if self.urls:
             node['urls'] = [u.to_yaml() for u in self.urls]
@@ -270,7 +288,7 @@ class Recipient:
         return node
 
     def apprise_yaml(self) -> str:
-        """The Apprise part of this recipient, as MsgFlock passes it to Apprise."""
+        """Return the Apprise YAML MsgFlock sends for this recipient."""
         node = self.to_yaml()
         node.pop('msgflock', None)
         return dump_yaml(_resolve_placeholders(node))
@@ -295,6 +313,11 @@ def split_patterns(text: str) -> list[str]:
 
 
 def _parse_url_item(item: typ.Any) -> list[UrlEntry]:
+    """Parse one item of an Apprise `urls:` list.
+
+    An item is a URL, or a mapping of one URL to options (or a list of
+    option sets, which gives one entry each).
+    """
     if isinstance(item, (str, EnvVar)):
         return [UrlEntry(url=item)]
     if isinstance(item, dict) and len(item) == 1:
@@ -305,7 +328,9 @@ def _parse_url_item(item: typ.Any) -> list[UrlEntry]:
             opt = dict(opt) if isinstance(opt, dict) else {}
             tags = opt.pop('tag', opt.pop('tags', None))
             if isinstance(tags, str):
-                tag_list = [t.strip() for t in re.split(r'[,\s]+', tags) if t.strip()]
+                tag_list = [
+                    t.strip() for t in re.split(r'[,\s]+', tags) if t.strip()
+                ]
             elif isinstance(tags, list):
                 tag_list = [str(t) for t in tags]
             else:
@@ -322,11 +347,15 @@ class MsgFlockFile:
     """An editable MsgFlock configuration document."""
 
     def __init__(self, data: typ.Optional[dict[str, typ.Any]] = None) -> None:
+        """Wrap parsed YAML `data` (an empty document if None)."""
         self.data: dict[str, typ.Any] = data if data is not None else {}
 
     @classmethod
     def from_text(cls, text: str) -> MsgFlockFile:
-        """Parse a config file. Raises ValueError if it is not a YAML mapping."""
+        """Parse a config file.
+
+        Raises ValueError if it is not a YAML mapping.
+        """
         data = parse_yaml(text) if text.strip() else {}
         if data is None:
             data = {}
@@ -336,7 +365,10 @@ class MsgFlockFile:
 
     def to_text(self) -> str:
         """Serialize the config file."""
-        header = '# MsgFlock configuration, edited with the MsgFlock web interface.\n'
+        header = (
+            '# MsgFlock configuration, edited with the MsgFlock web '
+            'interface.\n'
+        )
         return header + dump_yaml(self.data)
 
     def _section(self, name: str) -> dict[str, typ.Any]:
@@ -354,7 +386,7 @@ class MsgFlockFile:
 
     # Server settings
     def server(self) -> dict[str, str]:
-        """Listener, TLS and SMTP settings as form field values."""
+        """Return listener, TLS and SMTP settings as form values."""
         listen = self._section('listen')
         tls = self._section('tls')
         smtp = self._section('smtp')
@@ -365,7 +397,9 @@ class MsgFlockFile:
             'listen_host': to_field(listen.get('host')),
             'listen_port': to_field(listen.get('port')),
             'tls_mode': (
-                str(mode).lower() if not isinstance(mode, EnvVar) else str(mode)
+                str(mode).lower()
+                if not isinstance(mode, EnvVar)
+                else str(mode)
             ),
             'tls_certfile': to_field(tls.get('certfile')),
             'tls_keyfile': to_field(tls.get('keyfile')),
@@ -376,6 +410,7 @@ class MsgFlockFile:
         }
 
     def _http_fields(self) -> dict[str, str]:
+        """Return the HTTP API settings as form field values."""
         http = self._section('http')
         listen: dict[str, typ.Any] = _sub(http, 'listen')
         tls: dict[str, typ.Any] = _sub(http, 'tls')
@@ -392,7 +427,9 @@ class MsgFlockFile:
         """Apply server settings from a form. Returns field errors."""
         errors = []
         listen = self._section('listen')
-        listen['host'] = from_field(values.get('listen_host', '').strip()) or None
+        listen['host'] = (
+            from_field(values.get('listen_host', '').strip()) or None
+        )
         port = values.get('listen_port', '').strip()
         if port:
             env = EnvVar.parse(port)
@@ -401,7 +438,9 @@ class MsgFlockFile:
             elif port.isdigit() and 0 < int(port) < 65536:
                 listen['port'] = int(port)
             else:
-                errors.append('The SMTP port must be a number from 1 to 65535.')
+                errors.append(
+                    'The SMTP port must be a number from 1 to 65535.'
+                )
         else:
             listen.pop('port', None)
         self._set_section('listen', listen)
@@ -412,8 +451,12 @@ class MsgFlockFile:
             errors.append('Unknown TLS mode.')
             mode = 'off'
         tls['mode'] = mode
-        tls['certfile'] = from_field(values.get('tls_certfile', '').strip()) or None
-        tls['keyfile'] = from_field(values.get('tls_keyfile', '').strip()) or None
+        tls['certfile'] = (
+            from_field(values.get('tls_certfile', '').strip()) or None
+        )
+        tls['keyfile'] = (
+            from_field(values.get('tls_keyfile', '').strip()) or None
+        )
         if mode != 'off' and not (tls['certfile'] and tls['keyfile']):
             errors.append('TLS needs both a certificate file and a key file.')
         if mode == 'off':
@@ -421,7 +464,9 @@ class MsgFlockFile:
         self._set_section('tls', tls)
 
         smtp = self._section('smtp')
-        smtp['hostname'] = from_field(values.get('smtp_hostname', '').strip()) or None
+        smtp['hostname'] = (
+            from_field(values.get('smtp_hostname', '').strip()) or None
+        )
         self._set_section('smtp', smtp)
 
         if values.get('smtp_enabled'):
@@ -439,27 +484,44 @@ class MsgFlockFile:
         return errors
 
     def _set_http(self, values: dict[str, str]) -> list[str]:
+        """Apply the HTTP API form fields.
+
+        Returns a list of errors; nothing is changed for a field in
+        error.
+        """
         errors = []
         http = self._section('http')
         listen: dict[str, typ.Any] = _sub(http, 'listen')
         tls: dict[str, typ.Any] = _sub(http, 'tls')
-        listen['host'] = from_field(values.get('http_host', '').strip()) or None
+        listen['host'] = (
+            from_field(values.get('http_host', '').strip()) or None
+        )
         port = values.get('http_port', '').strip()
         if (
             port
             and not EnvVar.parse(port)
             and not (port.isdigit() and 0 < int(port) < 65536)
         ):
-            errors.append('The HTTP API port must be a number from 1 to 65535.')
+            errors.append(
+                'The HTTP API port must be a number from 1 to 65535.'
+            )
         elif port:
             listen['port'] = EnvVar.parse(port) or int(port)
         else:
             listen.pop('port', None)
-        tls['certfile'] = from_field(values.get('http_certfile', '').strip()) or None
-        tls['keyfile'] = from_field(values.get('http_keyfile', '').strip()) or None
+        tls['certfile'] = (
+            from_field(values.get('http_certfile', '').strip()) or None
+        )
+        tls['keyfile'] = (
+            from_field(values.get('http_keyfile', '').strip()) or None
+        )
         if bool(tls['certfile']) != bool(tls['keyfile']):
-            errors.append('HTTPS for the API needs both a certificate and a key file.')
-        http['listen'] = {k: v for k, v in listen.items() if v not in (None, '')}
+            errors.append(
+                'HTTPS for the API needs both a certificate and a key file.'
+            )
+        http['listen'] = {
+            k: v for k, v in listen.items() if v not in (None, '')
+        }
         http['tls'] = {k: v for k, v in tls.items() if v not in (None, '')}
         enabled = bool(values.get('http_enabled'))
         if enabled:
@@ -481,6 +543,7 @@ class MsgFlockFile:
         return dict(auth) if isinstance(auth, dict) else {}
 
     def _set_http_auth(self, auth: dict[str, typ.Any]) -> None:
+        """Replace `http.auth`, dropping empty parts and sections."""
         http = self._section('http')
         auth = {k: v for k, v in auth.items() if v not in (None, [], {})}
         if auth:
@@ -493,7 +556,7 @@ class MsgFlockFile:
             self.data.pop('http', None)
 
     def http_logins(self) -> dict[str, typ.Any]:
-        """HTTP API basic auth logins: user -> password (str or EnvVar)."""
+        """Return HTTP API logins: user -> password (str or EnvVar)."""
         basic = self._http_auth().get('basic')
         return dict(basic) if isinstance(basic, dict) else {}
 
@@ -506,14 +569,17 @@ class MsgFlockFile:
 
         Tokens written as a plain list get the names MsgFlock gives them
         (token1, token2...), so saving them back as a mapping keeps any
-        `match.login` conditions working."""
+        `match.login` conditions working.
+        """
         tokens = self._http_auth().get('tokens')
         if isinstance(tokens, (str, EnvVar)):
             tokens = [tokens]
         if isinstance(tokens, list):
             return {f'token{i}': t for i, t in enumerate(tokens, 1)}
         return (
-            {str(k): v for k, v in tokens.items()} if isinstance(tokens, dict) else {}
+            {str(k): v for k, v in tokens.items()}
+            if isinstance(tokens, dict)
+            else {}
         )
 
     def set_http_tokens(self, tokens: dict[str, typ.Any]) -> None:
@@ -521,7 +587,7 @@ class MsgFlockFile:
         self._set_http_auth({**self._http_auth(), 'tokens': tokens})
 
     def login_names(self) -> list[tuple[str, str]]:
-        """Every name `match.login` can refer to, as (name, kind) pairs."""
+        """List the names for `match.login` as (name, kind) pairs."""
         names = [(str(n), 'SMTP login') for n in self.logins()]
         names += [(str(n), 'API login') for n in self.http_logins()]
         names += [(n, 'API token') for n in self.http_tokens()]
@@ -549,7 +615,7 @@ class MsgFlockFile:
 
     # Recipients
     def recipients(self) -> list[Recipient]:
-        """The `configs:` entries, in order."""
+        """Return the `configs:` entries, in order."""
         configs = self.data.get('configs')
         if not isinstance(configs, dict):
             return []
@@ -566,11 +632,13 @@ def _sub(node: dict[str, typ.Any], key: str) -> dict[str, typ.Any]:
 
 
 def _resolve_placeholders(data: typ.Any) -> typ.Any:
+    """Replace every EnvVar in `data` with its placeholder value."""
     if isinstance(data, EnvVar):
         return data.placeholder()
     if isinstance(data, dict):
         return {
-            _resolve_placeholders(k): _resolve_placeholders(v) for k, v in data.items()
+            _resolve_placeholders(k): _resolve_placeholders(v)
+            for k, v in data.items()
         }
     if isinstance(data, list):
         return [_resolve_placeholders(v) for v in data]
@@ -578,17 +646,20 @@ def _resolve_placeholders(data: typ.Any) -> typ.Any:
 
 
 def _contains_env(data: typ.Any) -> bool:
+    """Return True if `data` holds an EnvVar anywhere."""
     if isinstance(data, EnvVar):
         return True
     if isinstance(data, dict):
-        return any(_contains_env(k) or _contains_env(v) for k, v in data.items())
+        return any(
+            _contains_env(k) or _contains_env(v) for k, v in data.items()
+        )
     if isinstance(data, list):
         return any(_contains_env(v) for v in data)
     return False
 
 
 def _reserved_env(data: typ.Any) -> set[str]:
-    """The names of `!env_var` values that MsgFlock refuses to read."""
+    """Return the `!env_var` names that MsgFlock refuses to read."""
     if isinstance(data, EnvVar):
         return set() if env_var_allowed(data.name) else {data.name}
     if isinstance(data, dict):
@@ -632,9 +703,9 @@ class _Collector(logging.Handler):
 def validate_text(text: str) -> ValidationResult:
     """Check a config file the way MsgFlock and Apprise will read it.
 
-    Environment variables are replaced by their defaults (or placeholders),
-    because this process does not share MsgFlock's environment. `import_code`
-    is not executed here.
+    Environment variables are replaced by their defaults (or
+    placeholders), because this process does not share MsgFlock's
+    environment. `import_code` is not executed here.
     """
     result = ValidationResult()
     try:
@@ -646,23 +717,27 @@ def validate_text(text: str) -> ValidationResult:
     data = dict(doc.data)
     if data.get('import_code'):
         result.warnings.append(
-            'import_code is set. Custom Python code is not run by the web interface, '
-            'so a custom router or authenticator is not checked here.'
+            'import_code is set. Custom Python code is not run by the web '
+            'interface, so a custom router or authenticator is not checked '
+            'here.'
         )
         data.pop('import_code')
         if not data.get('configs'):
-            # A custom router may handle everything; give the loader a stand-in.
+            # A custom router may handle everything; give the loader a
+            # stand-in.
             data['configs'] = {'placeholder': {'urls': ['json://localhost']}}
     for name in sorted(_reserved_env(data)):
         result.errors.append(
             f'!env_var {name} is not allowed: variables starting with '
-            f'{" or ".join(RESERVED_ENV_PREFIXES)} hold the web interface\'s own '
-            'secrets and cannot be read from the configuration.'
+            f'{" or ".join(RESERVED_ENV_PREFIXES)} hold the web '
+            "interface's own secrets and cannot be read from the "
+            'configuration.'
         )
     if _contains_env(data):
         result.warnings.append(
-            'Some values come from environment variables. They are checked with their '
-            'defaults or placeholders, not the values MsgFlock will see.'
+            'Some values come from environment variables. They are checked '
+            'with their defaults or placeholders, not the values MsgFlock '
+            'will see.'
         )
     resolved = _resolve_placeholders(data)
 
@@ -672,9 +747,14 @@ def validate_text(text: str) -> ValidationResult:
     return result
 
 
-def _check_with_msgflock(data: dict[str, typ.Any], result: ValidationResult) -> None:
-    # Imported lazily so that a broken Apprise install shows up as a page error.
-    from msgflock.config import load_config  # pylint: disable=import-outside-toplevel
+def _check_with_msgflock(
+    data: dict[str, typ.Any], result: ValidationResult
+) -> None:
+    """Load `data` with MsgFlock's own loader and collect its errors."""
+    # Imported lazily so that a broken Apprise install shows up as a
+    # page error.
+    # pylint: disable-next=import-outside-toplevel
+    from msgflock.config import load_config
 
     logger = logging.getLogger('msgflock_web.validate')
     logger.propagate = False
@@ -683,17 +763,24 @@ def _check_with_msgflock(data: dict[str, typ.Any], result: ValidationResult) -> 
     try:
         load_config(
             logger,
-            typ.cast(typ.Any, io.StringIO(yaml.safe_dump(data, sort_keys=False))),
+            typ.cast(
+                typ.Any, io.StringIO(yaml.safe_dump(data, sort_keys=False))
+            ),
         )
     except SystemExit:
         pass
     except Exception as exc:  # pylint: disable=broad-except
-        result.errors.append(f'MsgFlock could not load this configuration: {exc}')
+        result.errors.append(
+            f'MsgFlock could not load this configuration: {exc}'
+        )
     finally:
         logger.removeHandler(collector)
     for record in collector.records:
         message = record.getMessage()
-        if record.levelno >= logging.CRITICAL or record.levelno >= logging.ERROR:
+        if (
+            record.levelno >= logging.CRITICAL
+            or record.levelno >= logging.ERROR
+        ):
             result.errors.append(message)
         else:
             result.warnings.append(message)
@@ -703,8 +790,9 @@ class RouteResult(typ.NamedTuple):
     """What MsgFlock would do with a test message (see `explain_route`).
 
     Attributes:
-        steps: (recipient key, failed conditions) for every recipient whose
-            address fits, in order; the last has none if it takes the message.
+        steps: (recipient key, failed conditions) for every recipient
+            whose address fits, in order; the last has none if it takes
+            the message.
         error: Why the test could not run, if it couldn't.
     """
 
@@ -727,7 +815,10 @@ def explain_route(
     sender: str,
     subject: str,
 ) -> RouteResult:
-    """Find which recipient would take a message, using MsgFlock's own router."""
+    """Find which recipient would take a message.
+
+    MsgFlock's own router decides, so the answer matches the server.
+    """
     # pylint: disable=import-outside-toplevel
     from email.message import EmailMessage as StdlibEmailMessage
 
@@ -739,7 +830,9 @@ def explain_route(
 
     if data.get('import_code'):
         # Custom code is never run by the web interface.
-        return RouteResult([], 'A custom router is in use; it cannot be tested here.')
+        return RouteResult(
+            [], 'A custom router is in use; it cannot be tested here.'
+        )
     address = address.strip()
     if address and '@' not in address:
         address += f'@{DEFAULT_DOMAIN}'
@@ -751,15 +844,21 @@ def explain_route(
             typ.cast(
                 typ.Any,
                 io.StringIO(
-                    yaml.safe_dump(_resolve_placeholders(data), sort_keys=False)
+                    yaml.safe_dump(
+                        _resolve_placeholders(data), sort_keys=False
+                    )
                 ),
             ),
         )
     except (SystemExit, Exception):  # pylint: disable=broad-except
-        return RouteResult([], 'The configuration does not load; fix it first.')
+        return RouteResult(
+            [], 'The configuration does not load; fix it first.'
+        )
     router = config.router
     if not isinstance(router, SimpleRouter):
-        return RouteResult([], 'A custom router is in use; it cannot be tested here.')
+        return RouteResult(
+            [], 'A custom router is in use; it cannot be tested here.'
+        )
     email = EmailMessage(
         email_message=StdlibEmailMessage(),
         subject=subject,
@@ -772,11 +871,14 @@ def explain_route(
     try:
         steps = router.explain(address, email, source, login.strip() or None)
     except ValueError:
-        return RouteResult([], f'"{address}" is not an address MsgFlock can read.')
+        return RouteResult(
+            [], f'"{address}" is not an address MsgFlock can read.'
+        )
     return RouteResult([(s.key, s.unmet) for s in steps])
 
 
 def _check_recipient(recipient: Recipient, result: ValidationResult) -> None:
+    """Check a recipient's URLs and template variables."""
     import apprise  # pylint: disable=import-outside-toplevel
 
     if not recipient.urls and 'urls' not in recipient.extra:
@@ -784,7 +886,10 @@ def _check_recipient(recipient: Recipient, result: ValidationResult) -> None:
     for entry in recipient.urls:
         if isinstance(entry.url, EnvVar):
             continue
-        if apprise.Apprise.instantiate(entry.url, suppress_exceptions=True) is None:
+        if (
+            apprise.Apprise.instantiate(entry.url, suppress_exceptions=True)
+            is None
+        ):
             result.errors.append(
                 f'{recipient.key}: Apprise does not recognise the URL '
                 f'"{redact(entry.url)}".'
@@ -793,8 +898,8 @@ def _check_recipient(recipient: Recipient, result: ValidationResult) -> None:
         for var in re.findall(r'\$\{?([A-Za-z_]\w*)', name):
             if var not in TEMPLATE_VARS:
                 result.warnings.append(
-                    f'{recipient.key}: ${var} is not a MsgFlock template variable '
-                    'and will be left as is.'
+                    f'{recipient.key}: ${var} is not a MsgFlock template '
+                    'variable and will be left as is.'
                 )
 
 
@@ -810,16 +915,17 @@ class ConfigStore:
     """Reads and atomically writes the config file, keeping backups."""
 
     def __init__(self, path: Path, backup_dir: Path, keep: int = 20) -> None:
+        """Store `path`, keeping `keep` backups in `backup_dir`."""
         self.path = path
         self.backup_dir = backup_dir
         self.keep = keep
 
     def exists(self) -> bool:
-        """True if the config file exists."""
+        """Return True if the config file exists."""
         return self.path.exists()
 
     def read_text(self) -> str:
-        """The current file text, or '' if there is none yet."""
+        """Return the current file text, or '' if there is none yet."""
         try:
             return self.path.read_text(encoding='utf-8')
         except FileNotFoundError:
@@ -832,7 +938,9 @@ class ConfigStore:
     def mtime(self) -> typ.Optional[datetime]:
         """When the file was last changed."""
         try:
-            return datetime.fromtimestamp(self.path.stat().st_mtime, tz=timezone.utc)
+            return datetime.fromtimestamp(
+                self.path.stat().st_mtime, tz=timezone.utc
+            )
         except FileNotFoundError:
             return None
 
@@ -857,7 +965,8 @@ class ConfigStore:
                 dir=self.path.parent, prefix='.msgflock-', suffix='.tmp'
             )
         except OSError:
-            # The folder is not writable (e.g. a single bind-mounted file).
+            # The folder is not writable (e.g. a single bind-mounted
+            # file).
             self._write_in_place(text)
             return
         try:
@@ -870,11 +979,13 @@ class ConfigStore:
         except OSError:
             if os.path.exists(tmp):
                 os.unlink(tmp)
-            # Replacing fails on a bind-mounted file (EBUSY); write over it.
+            # Replacing fails on a bind-mounted file (EBUSY); write over
+            # it.
             self._write_in_place(text)
 
     def _write_in_place(self, text: str) -> None:
-        # A file this creates is private; an existing one keeps its mode.
+        # A file this creates is private; an existing one keeps its
+        # mode.
         fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, 'w', encoding='utf-8') as file:
             file.write(text)
@@ -888,7 +999,10 @@ class ConfigStore:
         return sorted(self.backup_dir.glob('msgflock-*.conf'), reverse=True)
 
     def backup(self, name: str) -> typ.Optional[Path]:
-        """Find a backup by file name, refusing anything outside the backup folder."""
+        """Find a backup by file name.
+
+        Only files in the backup folder are found.
+        """
         for path in self.backups():
             if path.name == name:
                 return path

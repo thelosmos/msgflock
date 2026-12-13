@@ -1,6 +1,4 @@
-"""
-This is the YAML configuration parser for MsgFlock.
-"""
+"""This is the YAML configuration parser for MsgFlock."""
 
 from __future__ import annotations
 
@@ -21,29 +19,35 @@ from msgflock.simple_router import load_from_yaml as load_simple_router
 
 
 RESERVED_ENV_PREFIXES = ('MSGFLOCK_WEB_',)
-"""Environment variables that `!env_var` never reads. They hold the web
-interface's own secrets (admin password, single sign-on client secret), and
-users who may edit the configuration but are not admins must not be able to
-send them somewhere."""
+"""Environment variables that `!env_var` never reads.
+
+They hold the web interface's own secrets (admin password, single
+sign-on client secret), and users who may edit the configuration but are
+not admins must not be able to send them somewhere.
+"""
 
 
 def env_var_allowed(name: str) -> bool:
-    """True if `!env_var` may read this environment variable."""
+    """Return True if `!env_var` may read this environment variable."""
     return not name.upper().startswith(RESERVED_ENV_PREFIXES)
 
 
 class ConfigFileLoader(yaml.FullLoader):  # pylint: disable=too-many-ancestors
     """Our YAML loader class, which comes with an attached logger."""
+
     logger: Logger
 
     def __init__(self, stream, logger: Logger) -> None:
+        """Create a loader that reports problems to `logger`."""
         super().__init__(stream)
         self.logger = logger
         self.add_constructor('!env_var', ConfigFileLoader._env_var_constructor)
 
     @staticmethod
-    def _env_var_constructor(loader: ConfigFileLoader, node: yaml.nodes.Node) -> str:
-        """Load environment variables and embed them into the configuration YAML."""
+    def _env_var_constructor(
+        loader: ConfigFileLoader, node: yaml.nodes.Node
+    ) -> str:
+        """Embed an environment variable in the configuration YAML."""
         value = str(node.value)
         try:
             env, default = value.split(maxsplit=1)
@@ -53,23 +57,31 @@ class ConfigFileLoader(yaml.FullLoader):  # pylint: disable=too-many-ancestors
         if not env_var_allowed(env):
             loader.logger.critical(
                 'Environment variable %s cannot be read with !env_var: names '
-                'starting with %s are reserved for the web interface', env,
-                ' or '.join(RESERVED_ENV_PREFIXES))
+                'starting with %s are reserved for the web interface',
+                env,
+                ' or '.join(RESERVED_ENV_PREFIXES),
+            )
             raise SystemExit(1)
         if env in os.environ:
             return os.environ[env]
         if default:
             loader.logger.warning(
                 'Environment variable %s not defined, using default value: %s',
-                env, default)
+                env,
+                default,
+            )
             return default
         loader.logger.critical(
-            'Environment variable %s not defined and no default value provided', env)
+            'Environment variable %s not defined and no default value '
+            'provided',
+            env,
+        )
         raise SystemExit(1)
 
 
 class TLSMode(Enum):
     """Specifies a TLS encryption operating mode."""
+
     OFF = 'no TLS'
     ONCONNECT = 'TLS on connect'
     STARTTLS = 'STARTTLS, optional'
@@ -85,9 +97,11 @@ class HttpApiConfig(NamedTuple):
         certfile: TLS certificate chain file; with keyfile, serve HTTPS.
         keyfile: TLS private key file.
         logins: HTTP basic auth logins (user -> password).
-        tokens: Bearer tokens that are accepted instead of a login (name ->
-            token). Tokens given as a plain list are named token1, token2...
+        tokens: Bearer tokens that are accepted instead of a login (name
+            -> token). Tokens given as a plain list are named token1,
+            token2...
     """
+
     host: str = ''
     port: int = 8000
     certfile: typ.Optional[str] = None
@@ -114,10 +128,12 @@ class MsgFlockConfig(NamedTuple):
         smtp_hostname: The advertised SMTP server hostname.
         smtp_enabled: Whether to run the SMTP server.
         http: Settings for the Apprise API input, or None if it is off.
-        senders: A list of notification targets, each with a [key, sender]
-            tuple, where key contains username and domain patterns that can be
-            matched by fnmatch and sender is the Sender instance itself.
+        senders: A list of notification targets, each with a [key,
+            sender] tuple, where key contains username and domain
+            patterns that can be matched by fnmatch and sender is the
+            Sender instance itself.
     """
+
     logger: Logger
     listen_host: str
     listen_port: int
@@ -132,30 +148,38 @@ class MsgFlockConfig(NamedTuple):
 
 
 class MsgFlockImportedCode(NamedTuple):
-    """The pluggable Python code for a MsgFlock instance when imported as a
-    Python module. Of course, the actual result will be a module rather than
-    a named tuple, but we can expect it to share these attributes.
+    """The pluggable Python code for a MsgFlock instance.
+
+    This is the code when imported as a Python module. Of course, the
+    actual result will be a module rather than a named tuple, but we can
+    expect it to share these attributes.
 
     Attributes:
         router: The custom router, if supplied.
         authenticator: The custom authenticator, if supplied.
     """
+
     router: typ.Optional[Router] = None
     authenticator: typ.Optional[AuthenticatorType] = None
 
 
 def load_config(logger: Logger, file: typ.TextIO) -> MsgFlockConfig:
-    """Loads configuration data from a YAML file.
+    """Load configuration data from a YAML file.
 
     Args:
-        logger: The logger, which will be passed to the `MsgFlockConfig` instance.
+        logger: The logger, which will be passed to the `MsgFlockConfig`
+            instance.
         file: The file handle to load YAML from.
 
     Returns:
         The `MsgFlockConfig` instance.
     """
     yml = yaml.load(
-        file, Loader=partial(ConfigFileLoader, logger=logger))  # type: ignore
+        file,
+        Loader=partial(  # type: ignore[arg-type]
+            ConfigFileLoader, logger=logger
+        ),
+    )
     if not isinstance(yml, dict):
         logger.critical('YAML root node is not a mapping')
         raise SystemExit(1)
@@ -173,7 +197,9 @@ def load_config(logger: Logger, file: typ.TextIO) -> MsgFlockConfig:
     tls_certfile = yml_tls.get('certfile', None)
     tls_keyfile = yml_tls.get('keyfile', None)
     if tls_mode != TLSMode.OFF and not (tls_certfile and tls_keyfile):
-        logger.critical('TLS enabled, but certificate and key files not specified')
+        logger.critical(
+            'TLS enabled, but certificate and key files not specified'
+        )
         raise SystemExit(1)
 
     yml_smtp = yml.get('smtp', {})
@@ -182,7 +208,9 @@ def load_config(logger: Logger, file: typ.TextIO) -> MsgFlockConfig:
     authenticator = None
     yml_import_path = yml.get('import_code', None)
     if yml_import_path:
-        logger.info('Importing configurable Python code from: %s', yml_import_path)
+        logger.info(
+            'Importing configurable Python code from: %s', yml_import_path
+        )
         imported = _load_imported_code(logger, yml_import_path)
         if imported.router:
             logger.info('Discovered a custom router')
@@ -220,7 +248,7 @@ def load_config(logger: Logger, file: typ.TextIO) -> MsgFlockConfig:
 
 
 def _load_http(logger: Logger, node: typ.Any) -> typ.Optional[HttpApiConfig]:
-    """Load the `http` section, which configures the Apprise API input."""
+    """Load the `http` section, which sets up the Apprise API input."""
     if node is None:
         return None
     if not isinstance(node, dict):
@@ -243,7 +271,9 @@ def _load_http(logger: Logger, node: typ.Any) -> typ.Optional[HttpApiConfig]:
     certfile = tls.get('certfile') or None
     keyfile = tls.get('keyfile') or None
     if bool(certfile) != bool(keyfile):
-        logger.critical('HTTP API TLS needs both a certificate file and a key file')
+        logger.critical(
+            'HTTP API TLS needs both a certificate file and a key file'
+        )
         raise SystemExit(1)
     basic = auth.get('basic') or {}
     tokens = auth.get('tokens') or []
@@ -253,8 +283,8 @@ def _load_http(logger: Logger, node: typ.Any) -> typ.Optional[HttpApiConfig]:
         tokens = {f'token{i}': t for i, t in enumerate(tokens, 1)}
     if not isinstance(basic, dict) or not isinstance(tokens, dict):
         logger.critical(
-            'http.auth.basic must be a mapping and http.auth.tokens a list or a'
-            ' mapping of names to tokens'
+            'http.auth.basic must be a mapping and http.auth.tokens a list '
+            'or a mapping of names to tokens'
         )
         raise SystemExit(1)
     return HttpApiConfig(
@@ -267,13 +297,21 @@ def _load_http(logger: Logger, node: typ.Any) -> typ.Optional[HttpApiConfig]:
     )
 
 
-def _load_imported_code(logger: Logger, file_path: str) -> MsgFlockImportedCode:
+def _load_imported_code(
+    logger: Logger, file_path: str
+) -> MsgFlockImportedCode:
+    """Import the Python file named by `import_code`.
+
+    Exits if the file is missing or raises while it is imported.
+    """
     spec = importlib.util.spec_from_file_location(
-        os.path.basename(file_path), file_path)
+        os.path.basename(file_path), file_path
+    )
     if not (spec and spec.loader):
         logger.critical(
             'Nonexistent path or invalid Python when importing code from: %s',
-            file_path)
+            file_path,
+        )
         raise SystemExit(1)
 
     module = importlib.util.module_from_spec(spec)
@@ -281,16 +319,22 @@ def _load_imported_code(logger: Logger, file_path: str) -> MsgFlockImportedCode:
         spec.loader.exec_module(module)
     except Exception as exc:  # pylint: disable=broad-except
         logger.critical(
-            'Exception when importing code from: %s', file_path, exc_info=True)
+            'Exception when importing code from: %s', file_path, exc_info=True
+        )
         raise SystemExit(1) from exc
 
     return typ.cast(MsgFlockImportedCode, module)
 
 
-def _load_authenticator(config: dict[str, typ.Any]) -> typ.Optional[AuthenticatorType]:
+def _load_authenticator(
+    config: dict[str, typ.Any],
+) -> typ.Optional[AuthenticatorType]:
+    """Return a login checker for `smtp.auth`, if it has logins."""
     if 'basic' in config and isinstance(config['basic'], dict):
-        logins = {str(username): str(password)
-                  for username, password in config['basic'].items()}
+        logins = {
+            str(username): str(password)
+            for username, password in config['basic'].items()
+        }
         return typ.cast(AuthenticatorType, BasicAuthenticator(logins=logins))
 
     return None

@@ -1,6 +1,7 @@
-"""
-The web application: login, forms for every part of the MsgFlock
-configuration, a raw YAML editor, backups and test sends.
+"""The web application of the configuration interface.
+
+It has the login, forms for every part of the MsgFlock configuration, a
+raw YAML editor, backups and test sends.
 """
 
 from __future__ import annotations
@@ -97,7 +98,10 @@ OIDC_COOKIE = 'msgflock_oidc'
 
 
 def _theme(request: Request) -> str:
-    """The color theme the browser chose: auto (system setting), light or dark."""
+    """Return the color theme the browser chose.
+
+    It is auto (the system setting), light or dark.
+    """
     theme = request.cookies.get(THEME_COOKIE, 'auto')
     return theme if theme in THEMES else 'auto'
 
@@ -124,18 +128,25 @@ class Forbidden(Exception):
 
 
 class NoAccess(Exception):
-    """Raised when single sign-on vouched for a user who has no access."""
+    """Raised when single sign-on vouches for a user with no access."""
 
 
 class PeerMiddleware:
-    """Remembers the address of the direct peer before the proxy headers
-    middleware replaces it with the forwarded client address, so trusted
-    header sign-in can check which proxy a request came from."""
+    """Remember the address of the direct peer.
+
+    The proxy headers middleware replaces it with the forwarded client
+    address, so this runs first and keeps it in ``scope['state']``.
+    Trusted header sign-in then checks which proxy a request came from.
+    """
 
     def __init__(self, app: typ.Any) -> None:
+        """Wrap the ASGI application `app`."""
         self.app = app
 
-    async def __call__(self, scope: typ.Any, receive: typ.Any, send: typ.Any) -> None:
+    async def __call__(
+        self, scope: typ.Any, receive: typ.Any, send: typ.Any
+    ) -> None:
+        """Handle a request (the ASGI interface)."""
         if scope['type'] in ('http', 'websocket'):
             client = scope.get('client')
             scope.setdefault('state', {})['peer'] = client[0] if client else ''
@@ -143,8 +154,11 @@ class PeerMiddleware:
 
 
 def mask_url(url: typ.Any) -> str:
-    """Show only the service of an Apprise URL, for viewers: tokens are often
-    in the path, not only in the user and password part."""
+    """Show only the service of an Apprise URL, for viewers.
+
+    Tokens are often in the path, not only in the user and password
+    part.
+    """
     if isinstance(url, EnvVar):
         return f'!env_var {url.name}'
     text = str(url)
@@ -156,20 +170,26 @@ def create_app(
     settings: typ.Optional[Settings] = None,
     on_saved: typ.Optional[typ.Callable[[], typ.Any]] = None,
 ) -> FastAPI:
-    """Build the application. `on_saved` is called after the config file is
-    written, so a MsgFlock running in the same process can reload it."""
+    """Build the application.
+
+    `on_saved` is called after the config file is written, so a MsgFlock
+    running in the same process can reload it.
+    """
     settings = settings or Settings.from_env()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     users = UserStore(settings.data_dir)
     authcfg = AuthConfig(settings.data_dir)
     oidc = OidcClient()
     store = ConfigStore(
-        settings.config_path, settings.data_dir / 'backups', keep=settings.backups
+        settings.config_path,
+        settings.data_dir / 'backups',
+        keep=settings.backups,
     )
     throttle = Throttle()
-    # Failed logins per user name, from any address: bounds guessing against
-    # one account by an attacker with many addresses. It locks the name out
-    # only briefly, so it cannot keep a real user out for long.
+    # Failed logins per user name, from any address: bounds guessing
+    # against one account by an attacker with many addresses. It locks
+    # the name out only briefly, so it cannot keep a real user out for
+    # long.
     account_throttle = Throttle(max_failures=10, window=600.0, lockout=120.0)
     templates = Jinja2Templates(directory=str(_HERE / 'templates'))
     templates.env.filters['when'] = lambda ts: time.strftime(
@@ -190,18 +210,22 @@ def create_app(
 
     for problem in authcfg.env_errors():
         _logger.error('Sign-in settings: %s', problem)
-    reset = os.environ.get('MSGFLOCK_WEB_ADMIN_RESET', '').strip().lower() in TRUE
+    reset = (
+        os.environ.get('MSGFLOCK_WEB_ADMIN_RESET', '').strip().lower() in TRUE
+    )
     if settings.admin_password and (reset or not users.configured()):
         users.reset_admin(settings.admin_user, settings.admin_password)
         if reset:
             _logger.warning(
-                'Reset the password of admin "%s" from the environment. Remove '
-                'MSGFLOCK_WEB_ADMIN_RESET so it is not reset at every start.',
+                'Reset the password of admin "%s" from the environment. '
+                'Remove MSGFLOCK_WEB_ADMIN_RESET so it is not reset at every '
+                'start.',
                 settings.admin_user,
             )
         else:
             _logger.info(
-                'Created admin account "%s" from the environment', settings.admin_user
+                'Created admin account "%s" from the environment',
+                settings.admin_user,
             )
     elif not users.configured():
         if authcfg.get('oidc_enabled') or authcfg.get('header_enabled'):
@@ -218,11 +242,15 @@ def create_app(
                 users.setup_token(),
             )
 
-    app = FastAPI(title='MsgFlock', docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(
+        title='MsgFlock', docs_url=None, redoc_url=None, openapi_url=None
+    )
     app.state.oidc = oidc
     app.state.users = users
     app.state.authcfg = authcfg
-    app.mount('/static', StaticFiles(directory=str(_HERE / 'static')), name='static')
+    app.mount(
+        '/static', StaticFiles(directory=str(_HERE / 'static')), name='static'
+    )
     app.add_middleware(
         SessionMiddleware,
         secret_key=secret_key(settings.data_dir),
@@ -231,8 +259,8 @@ def create_app(
         same_site='strict',
         https_only=settings.secure_cookies,
     )
-    # uvicorn runs without its own proxy header handling (see server.py), so
-    # the direct peer can be remembered first.
+    # uvicorn runs without its own proxy header handling (see
+    # server.py), so the direct peer can be remembered first.
     app.add_middleware(
         ProxyHeadersMiddleware,
         trusted_hosts=settings.forwarded_allow_ips or '127.0.0.1',
@@ -245,6 +273,7 @@ def create_app(
 
     @app.middleware('http')
     async def security_headers(request: Request, call_next):
+        """Add security headers (CSP, framing, referrer) to replies."""
         response = await call_next(request)
         response.headers['Content-Security-Policy'] = (
             "default-src 'self'; img-src 'self' data:; style-src 'self'; "
@@ -290,7 +319,7 @@ def create_app(
     # ---- helpers ----
 
     def needs_setup() -> bool:
-        """True while there is no user and no single sign-on to create one."""
+        """Return True while there is no user and no SSO to add one."""
         return not users.configured() and not (
             authcfg.get('oidc_enabled') or authcfg.get('header_enabled')
         )
@@ -302,14 +331,17 @@ def create_app(
         )
 
     def same_gen(session: typ.Any, user_: User) -> bool:
-        """True if a session was started since the user's sessions last
-        ended (sign-out, password, role or status change)."""
+        """Return True if a session is still valid for the user.
+
+        That is, it was started since the user's sessions last ended
+        (sign-out, password, role or status change).
+        """
         return bool(user_.session_gen) and secrets.compare_digest(
             str(session.get('gen', '')), user_.session_gen
         )
 
     def header_user(request: Request) -> typ.Optional[User]:
-        """The user a trusted proxy names in its headers, signing them in."""
+        """Return (and sign in) the user a trusted proxy vouches for."""
         values = authcfg.values()
         if not values['header_enabled']:
             return None
@@ -331,7 +363,9 @@ def create_app(
                     peer,
                 )
             return None
-        groups = split_groups(request.headers.get(str(values['header_groups']), ''))
+        groups = split_groups(
+            request.headers.get(str(values['header_groups']), '')
+        )
         role = map_role(groups, values)
         email = request.headers.get(str(values['header_email']), '').strip()
         session = request.session
@@ -350,12 +384,14 @@ def create_app(
             signed = users.external_login(name, 'header', role, email)
         except (PermissionError, ValueError) as exc:
             raise NoAccess(str(exc)) from exc
-        _logger.info('Signed in "%s" (%s) through proxy headers', name, signed.role)
+        _logger.info(
+            'Signed in "%s" (%s) through proxy headers', name, signed.role
+        )
         start_session(request, signed, 'header')
         return signed
 
     def need(request: Request, role: str = 'viewer') -> User:
-        """The signed-in user, who must have at least `role`."""
+        """Return the signed-in user, who must have at least `role`."""
         found = header_user(request)
         if found is None:
             session = request.session
@@ -369,7 +405,8 @@ def create_app(
                 or not same_gen(session, found)
                 or session.get('auth') == 'header'
             ):
-                # A proxy session ends when the proxy stops sending headers.
+                # A proxy session ends when the proxy stops sending
+                # headers.
                 session.clear()
                 raise LoginRequired()
         request.state.user = found
@@ -391,6 +428,10 @@ def create_app(
                 raise CsrfFailed()
 
     async def form(request: Request) -> typ.Any:
+        """Return a POST form after checking its origin and CSRF token.
+
+        Raises CsrfFailed if the check fails.
+        """
         check_origin(request)
         data = await request.form()
         sent = str(data.get('csrf', ''))
@@ -406,6 +447,7 @@ def create_app(
     def render(
         request: Request, name: str, status_code: int = 200, **context: typ.Any
     ) -> HTMLResponse:
+        """Render a template with the context every page needs."""
         current = getattr(request.state, 'user', None)
         context.update(
             {
@@ -413,8 +455,12 @@ def create_app(
                 'flashes': request.session.pop('flash', []),
                 'user': request.session.get('user'),
                 'role': getattr(current, 'role', ''),
-                'can_edit': role_at_least(getattr(current, 'role', ''), 'editor'),
-                'is_admin': role_at_least(getattr(current, 'role', ''), 'admin'),
+                'can_edit': role_at_least(
+                    getattr(current, 'role', ''), 'editor'
+                ),
+                'is_admin': role_at_least(
+                    getattr(current, 'role', ''), 'admin'
+                ),
                 'path': request.url.path,
                 'request_host': request.url.hostname or 'msgflock',
                 'theme': _theme(request),
@@ -428,6 +474,11 @@ def create_app(
         return request.client.host if request.client else 'unknown'
 
     def load_doc(request: Request) -> typ.Optional[MsgFlockFile]:
+        """Load the config file for a form page.
+
+        Returns None, with a message for the page, if it can't be
+        parsed.
+        """
         try:
             return store.load()
         except Exception as exc:  # pylint: disable=broad-except
@@ -440,6 +491,10 @@ def create_app(
             return None
 
     def save(text: str) -> ValidationResult:
+        """Validate and save the config file, then apply it.
+
+        Nothing is written unless the text is valid.
+        """
         result = validate_text(text)
         if result.ok:
             store.write_text(text)
@@ -447,13 +502,16 @@ def create_app(
                 try:
                     on_saved()
                 except Exception:  # pylint: disable=broad-except
-                    _logger.exception('Applying the saved configuration failed')
+                    _logger.exception(
+                        'Applying the saved configuration failed'
+                    )
         return result
 
     def redirect(url: str) -> RedirectResponse:
         return RedirectResponse(url, status_code=303)
 
     def restart_note(before: dict[str, str], after: dict[str, str]) -> bool:
+        """Return True if a change needs MsgFlock to restart."""
         keys = (
             'listen_host',
             'listen_port',
@@ -485,6 +543,7 @@ def create_app(
 
     @app.post('/setup')
     async def setup_submit(request: Request):
+        """Create the first admin account."""
         if users.configured():
             return redirect('/login')
         data = await form(request)
@@ -492,7 +551,9 @@ def create_app(
         username = str(data.get('username', '')).strip() or 'admin'
         password = str(data.get('password', ''))
         if throttle.locked_for(client_ip(request)):
-            errors.append('Too many attempts. Wait a few minutes and try again.')
+            errors.append(
+                'Too many attempts. Wait a few minutes and try again.'
+            )
         elif not secrets.compare_digest(
             str(data.get('token', '')).strip(), users.setup_token()
         ):
@@ -512,7 +573,11 @@ def create_app(
                 errors.append(str(exc))
         if errors:
             return render(
-                request, 'setup.html', username=username, errors=errors, status_code=400
+                request,
+                'setup.html',
+                username=username,
+                errors=errors,
+                status_code=400,
             )
         start_session(request, created, 'local')
         flash(request, 'Admin account created.')
@@ -524,6 +589,7 @@ def create_app(
         error: typ.Optional[str] = None,
         status_code: int = 200,
     ) -> HTMLResponse:
+        """Render the login page."""
         values = authcfg.values()
         return render(
             request,
@@ -555,6 +621,7 @@ def create_app(
 
     @app.post('/login')
     async def login_submit(request: Request):
+        """Check a password login (subject to the throttle)."""
         data = await form(request)
         username = str(data.get('username', '')).strip()
         password = str(data.get('password', ''))
@@ -567,7 +634,9 @@ def create_app(
             )
         client = client_ip(request)
         account = username.casefold()
-        wait = max(throttle.locked_for(client), account_throttle.locked_for(account))
+        wait = max(
+            throttle.locked_for(client), account_throttle.locked_for(account)
+        )
         if wait:
             return login_response(
                 request,
@@ -595,10 +664,17 @@ def create_app(
         configured = str(authcfg.get('oidc_redirect_url'))
         if configured:
             return configured
-        return f'{request.url.scheme}://{request.url.netloc}/auth/oidc/callback'
+        return (
+            f'{request.url.scheme}://{request.url.netloc}/auth/oidc/callback'
+        )
 
     @app.get('/auth/oidc/login')
     async def oidc_login(request: Request):
+        """Start an OpenID Connect sign-in.
+
+        The state, nonce and PKCE verifier are kept in a short-lived
+        signed cookie, then the browser is sent to the provider.
+        """
         values = authcfg.values()
         if not values['oidc_enabled']:
             return redirect('/login')
@@ -617,8 +693,12 @@ def create_app(
         response.set_cookie(
             OIDC_COOKIE,
             oidc_state.dumps(
-                {'state': state, 'nonce': nonce, 'verifier': verifier,
-                 'redirect': redirect_uri}
+                {
+                    'state': state,
+                    'nonce': nonce,
+                    'verifier': verifier,
+                    'redirect': redirect_uri,
+                }
             ),
             max_age=600,
             path='/auth/oidc',
@@ -630,6 +710,7 @@ def create_app(
 
     @app.get('/auth/oidc/callback')
     async def oidc_callback(request: Request):
+        """Finish an OIDC sign-in when the provider redirects back."""
         values = authcfg.values()
         query = request.query_params
         try:
@@ -642,9 +723,8 @@ def create_app(
         if not values['oidc_enabled']:
             error = 'Single sign-on is turned off.'
         elif query.get('error'):
-            error = (
-                'The identity provider did not sign you in: '
-                + str(query.get('error_description') or query.get('error'))
+            error = 'The identity provider did not sign you in: ' + str(
+                query.get('error_description') or query.get('error')
             )
         elif not isinstance(saved, dict) or not secrets.compare_digest(
             str(query.get('state', '')), str(saved.get('state', ''))
@@ -659,7 +739,9 @@ def create_app(
                     str(saved['verifier']),
                     str(saved['nonce']),
                 )
-                name = oidc_username(claims, str(values['oidc_username_claim']))
+                name = oidc_username(
+                    claims, str(values['oidc_username_claim'])
+                )
                 groups = claim_groups(claims, str(values['oidc_groups_claim']))
                 role = map_role(groups, values)
                 email = claims.get('email')
@@ -668,7 +750,8 @@ def create_app(
                     name,
                     'oidc',
                     role,
-                    email if isinstance(email, str) and email_verified(claims)
+                    email
+                    if isinstance(email, str) and email_verified(claims)
                     else '',
                     oidc_subject(claims),
                 )
@@ -679,7 +762,10 @@ def create_app(
             except (PermissionError, ValueError) as exc:
                 _logger.warning('OpenID Connect sign-in refused: %s', exc)
                 response = render(
-                    request, 'no_access.html', message=str(exc), status_code=403
+                    request,
+                    'no_access.html',
+                    message=str(exc),
+                    status_code=403,
                 )
                 response.delete_cookie(OIDC_COOKIE, path='/auth/oidc')
                 return response
@@ -687,17 +773,20 @@ def create_app(
             response = login_response(request, error=error, status_code=400)
             response.delete_cookie(OIDC_COOKIE, path='/auth/oidc')
             return response
-        _logger.info('Signed in "%s" (%s) through OpenID Connect', name, signed.role)
+        _logger.info(
+            'Signed in "%s" (%s) through OpenID Connect', name, signed.role
+        )
         start_session(request, signed, 'oidc')
         # The session cookie is SameSite=Strict, so it is not sent on a
-        # redirect that started at the identity provider. A page that moves
-        # on by itself makes the next request a same-site one.
+        # redirect that started at the identity provider. A page that
+        # moves on by itself makes the next request a same-site one.
         response = render(request, 'continue.html', target='/')
         response.delete_cookie(OIDC_COOKIE, path='/auth/oidc')
         return response
 
     @app.post('/theme')
     async def set_theme(request: Request):
+        """Remember the color theme in a cookie and go back."""
         data = await form(request)
         theme = str(data.get('theme', ''))
         if theme not in THEMES:
@@ -726,12 +815,14 @@ def create_app(
 
     @app.post('/logout')
     async def logout(request: Request):
+        """Sign out, ending all of the user's sessions."""
         await form(request)
         how = request.session.get('auth')
         name = request.session.get('user')
         if name and how != 'header':
-            # End the user's sessions on the server too, so a copied session
-            # cookie stops working. This signs them out on every device.
+            # End the user's sessions on the server too, so a copied
+            # session cookie stops working. This signs them out on every
+            # device.
             known = users.get(str(name))
             if known is not None and same_gen(request.session, known):
                 await asyncio.to_thread(users.end_sessions, known.name)
@@ -747,20 +838,30 @@ def create_app(
     async def account_page(request: Request):
         me = need(request, 'viewer')
         return render(
-            request, 'account.html', errors=[], me=me, sources=SOURCES,
+            request,
+            'account.html',
+            errors=[],
+            me=me,
+            sources=SOURCES,
             role_labels=ROLE_LABELS,
         )
 
     @app.post('/account')
     async def account_submit(request: Request):
+        """Change the signed-in user's own password."""
         me = need(request, 'viewer')
         data = await form(request)
         errors = []
         if not me.has_password:
-            errors.append('You sign in through single sign-on, without a password.')
-        elif await asyncio.to_thread(
-            users.verify, me.name, str(data.get('current', ''))
-        ) is None:
+            errors.append(
+                'You sign in through single sign-on, without a password.'
+            )
+        elif (
+            await asyncio.to_thread(
+                users.verify, me.name, str(data.get('current', ''))
+            )
+            is None
+        ):
             errors.append('The current password is wrong.')
         elif str(data.get('password', '')) != str(data.get('confirm', '')):
             errors.append('The new passwords do not match.')
@@ -774,8 +875,13 @@ def create_app(
                 errors.append(str(exc))
         if errors:
             return render(
-                request, 'account.html', errors=errors, me=me, sources=SOURCES,
-                role_labels=ROLE_LABELS, status_code=400,
+                request,
+                'account.html',
+                errors=errors,
+                me=me,
+                sources=SOURCES,
+                role_labels=ROLE_LABELS,
+                status_code=400,
             )
         start_session(request, me, 'local')
         flash(request, 'Password changed. Other sessions were signed out.')
@@ -786,6 +892,7 @@ def create_app(
     def users_response(
         request: Request, errors: list[str], status_code: int = 200
     ) -> HTMLResponse:
+        """Render the Users page."""
         return render(
             request,
             'users.html',
@@ -806,6 +913,11 @@ def create_app(
 
     @app.post('/users')
     async def users_submit(request: Request):
+        """Apply an admin's change on the Users page.
+
+        The actions are add, role, enable/disable, password, unlink and
+        delete.
+        """
         me = need(request, 'admin')
         data = await form(request)
         action = str(data.get('action', ''))
@@ -819,13 +931,19 @@ def create_app(
                     password = str(data.get('password', ''))
                     if password != str(data.get('confirm', '')):
                         raise ValueError('The passwords do not match.')
-                    await asyncio.to_thread(users.add_local, name, password, role)
+                    await asyncio.to_thread(
+                        users.add_local, name, password, role
+                    )
                 else:
                     users.add_external(name, role, source)
-                message = f'Added {ROLE_LABELS.get(role, role).lower()} "{name}".'
+                message = (
+                    f'Added {ROLE_LABELS.get(role, role).lower()} "{name}".'
+                )
             elif action == 'role':
                 users.update(name, role=role)
-                message = f'"{name}" is now {ROLE_LABELS.get(role, role).lower()}.'
+                message = (
+                    f'"{name}" is now {ROLE_LABELS.get(role, role).lower()}.'
+                )
             elif action in ('disable', 'enable'):
                 if name == me.name:
                     raise ValueError('You cannot disable your own account.')
@@ -834,7 +952,9 @@ def create_app(
             elif action == 'password':
                 password = str(data.get('password', ''))
                 await asyncio.to_thread(users.update, name, password=password)
-                message = f'Set a new password for "{name}". Their sessions ended.'
+                message = (
+                    f'Set a new password for "{name}". Their sessions ended.'
+                )
             elif action == 'unlink':
                 users.unlink(name)
                 message = (
@@ -862,6 +982,7 @@ def create_app(
         values: typ.Optional[dict[str, typ.Any]] = None,
         status_code: int = 200,
     ) -> HTMLResponse:
+        """Render the sign-in settings page."""
         current = authcfg.values()
         shown = dict(current)
         if values:
@@ -892,6 +1013,7 @@ def create_app(
 
     @app.post('/signin')
     async def signin_submit(request: Request):
+        """Save the sign-in settings, or check the OIDC provider."""
         me = need(request, 'admin')
         data = await form(request)
         if data.get('action') == 'check':
@@ -904,10 +1026,16 @@ def create_app(
             return redirect('/signin')
         errors = authcfg.save(data)
         if errors:
-            submitted: dict[str, typ.Any] = {k: data.get(k, '') for k in data.keys()}
+            submitted: dict[str, typ.Any] = {
+                k: data.get(k, '') for k in data.keys()
+            }
             for option in OPTIONS:
-                if option.kind == 'bool' and not authcfg.overridden(option.key):
-                    submitted[option.key] = str(data.get(option.key, '')) in TRUE
+                if option.kind == 'bool' and not authcfg.overridden(
+                    option.key
+                ):
+                    submitted[option.key] = (
+                        str(data.get(option.key, '')) in TRUE
+                    )
             return signin_response(request, errors, submitted, status_code=400)
         _logger.info('Sign-in settings changed by "%s"', me.name)
         flash(request, 'Sign-in settings saved.')
@@ -917,6 +1045,7 @@ def create_app(
 
     @app.get('/')
     async def dashboard(request: Request):
+        """Render the overview page."""
         need(request, 'viewer')
         text = store.read_text()
         result = validate_text(text) if text else None
@@ -952,11 +1081,16 @@ def create_app(
         if doc is None:
             return redirect('/yaml')
         return render(
-            request, 'server.html', values=doc.server(), errors=[], tls_modes=TLS_MODES
+            request,
+            'server.html',
+            values=doc.server(),
+            errors=[],
+            tls_modes=TLS_MODES,
         )
 
     @app.post('/server')
     async def server_submit(request: Request):
+        """Save the listener, TLS and SMTP settings."""
         need(request, 'editor')
         data = await form(request)
         doc = load_doc(request)
@@ -990,8 +1124,12 @@ def create_app(
     # ---- SMTP logins ----
 
     def logins_page_response(
-        request: Request, doc: MsgFlockFile, errors: list[str], status_code: int = 200
+        request: Request,
+        doc: MsgFlockFile,
+        errors: list[str],
+        status_code: int = 200,
     ):
+        """Render the Inputs page (logins and API tokens)."""
         return render(
             request,
             'logins.html',
@@ -1014,6 +1152,7 @@ def create_app(
 
     @app.post('/logins')
     async def logins_submit(request: Request):
+        """Add or delete an SMTP or API login, or an API token."""
         need(request, 'editor')
         data = await form(request)
         doc = load_doc(request)
@@ -1034,7 +1173,8 @@ def create_app(
             name = str(data.get('token_name', '')).strip()
             if not name or any(c.isspace() for c in name):
                 errors.append(
-                    'Name the token (no spaces), such as the app that will use it.'
+                    'Name the token (no spaces), such as the app that will '
+                    'use it.'
                 )
             elif name in tokens:
                 errors.append(f'There is already a token named "{name}".')
@@ -1083,6 +1223,7 @@ def create_app(
 
     @app.get('/recipients')
     async def recipients_page(request: Request):
+        """List the recipients, with counters if the log is on."""
         me = need(request, 'viewer')
         doc = load_doc(request)
         if doc is None:
@@ -1119,9 +1260,11 @@ def create_app(
         status_code: int = 200,
         readonly: bool = False,
     ) -> HTMLResponse:
+        """Render the form for one recipient."""
         extra_yaml = dump_yaml(recipient.extra) if recipient.extra else ''
         if readonly:
-            # Viewers see which services are used, never tokens or passwords.
+            # Viewers see which services are used, never tokens or
+            # passwords.
             recipient = dataclasses.replace(
                 recipient,
                 urls=[
@@ -1166,11 +1309,20 @@ def create_app(
             flash(request, f'There is no recipient "{key}".', 'error')
             return redirect('/recipients')
         return recipient_form(
-            request, match, key, [], readonly=not role_at_least(me.role, 'editor')
+            request,
+            match,
+            key,
+            [],
+            readonly=not role_at_least(me.role, 'editor'),
         )
 
     @app.post('/recipients/save')
     async def recipient_save(request: Request):
+        """Save a recipient from its form.
+
+        The URLs, filters, templates and options are read from the form
+        and checked before the file is written.
+        """
         need(request, 'editor')
         data = await form(request)
         doc = load_doc(request)
@@ -1195,7 +1347,9 @@ def create_app(
             urls.append(
                 UrlEntry(
                     url=from_field(url),
-                    tags=[t.strip() for t in str(tags).split(',') if t.strip()],
+                    tags=[
+                        t.strip() for t in str(tags).split(',') if t.strip()
+                    ],
                     options=opts,
                 )
             )
@@ -1233,11 +1387,16 @@ def create_app(
             errors.append('Enter a recipient name.')
 
         recipients = doc.recipients()
-        if any(r.key == recipient.key for r in recipients if r.key != original):
-            errors.append(f'A recipient named "{recipient.key}" already exists.')
+        if any(
+            r.key == recipient.key for r in recipients if r.key != original
+        ):
+            errors.append(
+                f'A recipient named "{recipient.key}" already exists.'
+            )
         if not errors:
             index = next(
-                (i for i, r in enumerate(recipients) if r.key == original), None
+                (i for i, r in enumerate(recipients) if r.key == original),
+                None,
             )
             if index is None:
                 recipients.append(recipient)
@@ -1246,7 +1405,9 @@ def create_app(
             doc.set_recipients(recipients)
             errors = save(doc.to_text()).errors
         if errors:
-            return recipient_form(request, recipient, original, errors, status_code=400)
+            return recipient_form(
+                request, recipient, original, errors, status_code=400
+            )
         flash(
             request,
             f'Saved recipient "{recipient.key}". Send email to '
@@ -1256,6 +1417,7 @@ def create_app(
 
     @app.post('/recipients/delete')
     async def recipient_delete(request: Request):
+        """Delete a recipient."""
         need(request, 'editor')
         data = await form(request)
         doc = load_doc(request)
@@ -1268,11 +1430,16 @@ def create_app(
         if result.ok:
             flash(request, f'Deleted recipient "{key}".')
         else:
-            flash(request, 'Could not delete: ' + ' '.join(result.errors), 'error')
+            flash(
+                request,
+                'Could not delete: ' + ' '.join(result.errors),
+                'error',
+            )
         return redirect('/recipients')
 
     @app.post('/recipients/move')
     async def recipient_move(request: Request):
+        """Move a recipient up or down (the first match wins)."""
         need(request, 'editor')
         data = await form(request)
         doc = load_doc(request)
@@ -1281,7 +1448,9 @@ def create_app(
         key = str(data.get('key', ''))
         step = -1 if data.get('direction') == 'up' else 1
         recipients = doc.recipients()
-        index = next((i for i, r in enumerate(recipients) if r.key == key), None)
+        index = next(
+            (i for i, r in enumerate(recipients) if r.key == key), None
+        )
         if index is not None and 0 <= index + step < len(recipients):
             recipients[index], recipients[index + step] = (
                 recipients[index + step],
@@ -1290,11 +1459,16 @@ def create_app(
             doc.set_recipients(recipients)
             result = save(doc.to_text())
             if not result.ok:
-                flash(request, 'Could not reorder: ' + ' '.join(result.errors), 'error')
+                flash(
+                    request,
+                    'Could not reorder: ' + ' '.join(result.errors),
+                    'error',
+                )
         return redirect('/recipients')
 
     @app.post('/recipients/test')
     async def recipient_test(request: Request):
+        """Send a test notification to a recipient's services."""
         need(request, 'editor')
         data = await form(request)
         doc = load_doc(request)
@@ -1321,6 +1495,7 @@ def create_app(
 
     @app.get('/messages')
     async def messages_page(request: Request):
+        """List logged messages, with filters and paging."""
         me = need(request, 'viewer')
         if log is None:
             return no_log(request)
@@ -1372,6 +1547,7 @@ def create_app(
 
     @app.post('/messages/settings')
     async def messages_settings(request: Request):
+        """Change the message log settings."""
         need(request, 'editor')
         data = await form(request)
         if log is None:
@@ -1380,7 +1556,9 @@ def create_app(
             days = int(str(data.get('retention_days', '')))
             count = int(str(data.get('max_messages', '')))
         except ValueError:
-            flash(request, 'Enter whole numbers for days and messages.', 'error')
+            flash(
+                request, 'Enter whole numbers for days and messages.', 'error'
+            )
             return redirect('/messages#log-settings')
         if not 1 <= days <= 365 or not 100 <= count <= 1_000_000:
             flash(
@@ -1392,7 +1570,9 @@ def create_app(
             return redirect('/messages#log-settings')
         keep_preview = data.get('store_preview') == '1'
         log.update_settings(
-            retention_days=days, max_messages=count, store_preview=int(keep_preview)
+            retention_days=days,
+            max_messages=count,
+            store_preview=int(keep_preview),
         )
         flash(request, 'Message log settings saved.')
         return redirect('/messages')
@@ -1410,6 +1590,7 @@ def create_app(
 
     @app.post('/counters/reset')
     async def counters_reset(request: Request):
+        """Reset one recipient's counter, or all of them."""
         me = need(request, 'editor')
         data = await form(request)
         if log is None:
@@ -1430,27 +1611,38 @@ def create_app(
     async def api_services(request: Request):
         need(request, 'editor')
         return JSONResponse(
-            {'apprise': catalog.apprise_version(), 'services': catalog.services()}
+            {
+                'apprise': catalog.apprise_version(),
+                'services': catalog.services(),
+            }
         )
 
     def api_guard(request: Request) -> typ.Optional[JSONResponse]:
+        """Check an editor's JSON request (origin and CSRF header).
+
+        Returns an error response to send back, or None if it may go on.
+        """
         need(request, 'editor')
         check_origin(request)
         if not secrets.compare_digest(
-            request.headers.get('x-csrf-token', ''), request.session.get('csrf', '')
+            request.headers.get('x-csrf-token', ''),
+            request.session.get('csrf', ''),
         ):
             return JSONResponse({'error': 'bad csrf token'}, status_code=403)
         return None
 
     @app.post('/api/check-url')
     async def api_check_url(request: Request):
+        """Check whether Apprise can use a URL."""
         refused = api_guard(request)
         if refused:
             return refused
         body = await request.json()
         url = str(body.get('url', '')).strip()
         if EnvVar.parse(url):
-            return JSONResponse({'ok': True, 'service': 'from an environment variable'})
+            return JSONResponse(
+                {'ok': True, 'service': 'from an environment variable'}
+            )
         import apprise  # pylint: disable=import-outside-toplevel
 
         plugin = apprise.Apprise.instantiate(url, suppress_exceptions=True)
@@ -1510,6 +1702,7 @@ def create_app(
 
     @app.post('/yaml')
     async def yaml_submit(request: Request):
+        """Check or save the YAML editor text."""
         need(request, 'editor')
         data = await form(request)
         text = str(data.get('text', '')).replace('\r\n', '\n')
@@ -1536,7 +1729,9 @@ def create_app(
         return Response(
             store.read_text(),
             media_type='application/yaml',
-            headers={'Content-Disposition': 'attachment; filename="msgflock.conf"'},
+            headers={
+                'Content-Disposition': 'attachment; filename="msgflock.conf"'
+            },
         )
 
     # ---- backups ----
@@ -1545,7 +1740,11 @@ def create_app(
     async def backups_page(request: Request):
         need(request, 'editor')
         return render(
-            request, 'backups.html', backups=store.backups(), view=None, text=''
+            request,
+            'backups.html',
+            backups=store.backups(),
+            view=None,
+            text='',
         )
 
     @app.get('/backups/view')
@@ -1564,6 +1763,7 @@ def create_app(
 
     @app.post('/backups/restore')
     async def backup_restore(request: Request):
+        """Restore a backup, if it still passes validation."""
         need(request, 'editor')
         data = await form(request)
         path = store.backup(str(data.get('name', '')))
@@ -1575,7 +1775,8 @@ def create_app(
         else:
             flash(
                 request,
-                'That backup does not pass validation: ' + ' '.join(result.errors),
+                'That backup does not pass validation: '
+                + ' '.join(result.errors),
                 'error',
             )
         return redirect('/backups')
@@ -1584,6 +1785,7 @@ def create_app(
 
     @app.post('/test-email')
     async def test_email(request: Request):
+        """Send a test email through MsgFlock."""
         need(request, 'editor')
         data = await form(request)
         doc = load_doc(request)
@@ -1617,6 +1819,11 @@ def _json_dict(text: str) -> dict[str, typ.Any]:
 
 
 def _resolve_env(value: typ.Any) -> typ.Any:
+    """Replace EnvVars in `value` with the web container's environment.
+
+    Raises PermissionError for a reserved variable and KeyError for one
+    that is not set and has no default.
+    """
     if isinstance(value, EnvVar):
         if not env_var_allowed(value.name):
             raise PermissionError(value.name)
@@ -1633,6 +1840,10 @@ def _resolve_env(value: typ.Any) -> typ.Any:
 
 
 def _send_apprise_test(recipient: Recipient) -> tuple[bool, str]:
+    """Send a test notification to a recipient's services directly.
+
+    Returns whether it was sent, and a message for the page.
+    """
     import apprise  # pylint: disable=import-outside-toplevel
     import yaml  # pylint: disable=import-outside-toplevel
 
@@ -1683,6 +1894,12 @@ def _send_apprise_test(recipient: Recipient) -> tuple[bool, str]:
 
 
 def _send_smtp_test(doc: MsgFlockFile, host: str, to: str) -> tuple[bool, str]:
+    """Send a test email through MsgFlock's own SMTP server.
+
+    The email goes to `to` (a recipient name or address) at `host`,
+    using the listener and TLS settings of `doc`. Returns whether it was
+    sent, and a message for the page.
+    """
     if '@' not in to:
         to = f'{to}@{DEFAULT_DOMAIN}'
     server = doc.server()
@@ -1695,9 +1912,11 @@ def _send_smtp_test(doc: MsgFlockFile, host: str, to: str) -> tuple[bool, str]:
     message['From'] = f'msgflock-web@{DEFAULT_DOMAIN}'
     message['To'] = to
     message['Subject'] = 'Test email from the MsgFlock web interface'
-    message.set_content('If you can read this as a notification, MsgFlock works.')
-    # MsgFlock is reached over the internal network, often with a self-signed
-    # certificate, so the test does not verify it.
+    message.set_content(
+        'If you can read this as a notification, MsgFlock works.'
+    )
+    # MsgFlock is reached over the internal network, often with a
+    # self-signed certificate, so the test does not verify it.
     context = ssl.create_default_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
@@ -1724,7 +1943,10 @@ def _send_smtp_test(doc: MsgFlockFile, host: str, to: str) -> tuple[bool, str]:
             'interface container.'
         )
     except (OSError, smtplib.SMTPException) as exc:
-        return False, f'Could not send through MsgFlock at {host}:{port}: {exc}'
+        return (
+            False,
+            f'Could not send through MsgFlock at {host}:{port}: {exc}',
+        )
     return True, (
         f'MsgFlock accepted a test email to {to}. If it is configured, a '
         'notification should arrive shortly.'
@@ -1732,6 +1954,6 @@ def _send_smtp_test(doc: MsgFlockFile, host: str, to: str) -> tuple[bool, str]:
 
 
 def _match_input(values: typ.Iterable[typ.Any]) -> list[str]:
-    """The checked inputs; all of them (or none) means no condition."""
+    """Return the checked inputs; all (or none) means no condition."""
     chosen = [i for i in INPUTS if i in {str(v) for v in values}]
     return [] if len(chosen) == len(INPUTS) else chosen

@@ -11,3 +11,35 @@ version_scheme = "no-guess-dev"
 # Needed because Apprise doesn't include a py.typed file. Delete when it does.
 module = ["apprise.*"]
 follow_untyped_imports = true
+# Code style: PEP 8 (with PEP 257 docstrings), checked by ruff in CI.
+# Run `ruff format` then `ruff check` before pushing.
+[tool.ruff]
+# PEP 8: code lines at most 79 characters.
+line-length = 79
+target-version = "py310"
+extend-exclude = ["docs/conf.py"]
+
+[tool.ruff.format]
+# Keep each file's existing quote style; PEP 8 accepts either.
+quote-style = "preserve"
+
+[tool.ruff.lint]
+# E/W: pycodestyle (PEP 8), F: pyflakes, N: pep8-naming,
+# D: pydocstyle (PEP 257 docstrings).
+select = ["E", "W", "F", "N", "D"]
+# N818 (an "Error" suffix on exception names) is a PEP 8 "should" for
+# new code; renaming the existing exceptions would break importers.
+# D105: magic methods such as __str__ say what they do by their name.
+ignore = ["N818", "D105"]
+
+[tool.ruff.lint.pycodestyle]
+# PEP 8: docstrings and comments at most 72 characters.
+max-doc-length = 72
+
+[tool.ruff.lint.pydocstyle]
+convention = "pep257"
+
+[tool.ruff.lint.per-file-ignores]
+# Test names already say what they check, so a docstring on every test
+# module, class and function would only repeat them.
+"tests/*" = ["D100", "D101", "D102", "D103", "D104", "D107"]

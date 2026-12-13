@@ -1,6 +1,4 @@
-"""
-Tests for reloading the configuration file while MsgFlock is running.
-"""
+"""Tests for reloading the configuration while MsgFlock runs."""
 
 import logging
 import os
@@ -55,7 +53,7 @@ def test_reload_applies_new_recipients_and_logins(tmp_path: Path) -> None:
 
 
 def test_reload_keeps_old_config_on_error(tmp_path: Path) -> None:
-    """An invalid file is ignored and the running configuration is kept."""
+    """An invalid file is ignored and the running config is kept."""
     path, reloader, controller = _setup(tmp_path)
     old = reloader.config
     _bump(path, 'configs: 24')
@@ -65,7 +63,7 @@ def test_reload_keeps_old_config_on_error(tmp_path: Path) -> None:
 
 
 def test_reload_cannot_toggle_auth(tmp_path: Path) -> None:
-    """Turning SMTP auth off needs a restart, so the old logins stay active."""
+    """Turning SMTP auth off needs a restart; old logins stay active."""
     path, reloader, controller = _setup(tmp_path)
     assert reloader.config is not None
     old_auth = reloader.config.authenticator

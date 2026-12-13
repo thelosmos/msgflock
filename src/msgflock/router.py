@@ -1,6 +1,4 @@
-"""
-Routers process email messages and produce notifications.
-"""
+"""Routers process email messages and produce notifications."""
 
 import os
 import typing as typ
@@ -20,20 +18,20 @@ DEFAULT_ASSET = AppriseAsset(
         NotifyType.INFO: '#2e6e99',
         NotifyType.SUCCESS: '#2e992e',
         NotifyType.WARNING: '#99972e',
-        NotifyType.FAILURE: '#993a2e'
+        NotifyType.FAILURE: '#993a2e',
     },
     default_extension='.png',
     image_url_mask='https://raw.githubusercontent.com/thelosmos/msgflock/main/'
-                   'src/msgflock/asset/msgflock-{TYPE}-{XY}{EXTENSION}',
+    'src/msgflock/asset/msgflock-{TYPE}-{XY}{EXTENSION}',
     image_url_logo='https://raw.githubusercontent.com/thelosmos/msgflock/main/'
-                   'src/msgflock/asset/msgflock-logo.png',
+    'src/msgflock/asset/msgflock-logo.png',
     image_path_mask=os.path.abspath(
         os.path.join(
             os.path.dirname(__file__),
             'asset',
-            'msgflock-{TYPE}-{XY}{EXTENSION}'
+            'msgflock-{TYPE}-{XY}{EXTENSION}',
         )
-    )
+    ),
 )
 
 
@@ -42,8 +40,10 @@ class EmailAttachment(typ.NamedTuple):
 
     Attributes:
         data: The contents of the attachment.
-        filename: The filename of the attachment as it was set by the sender.
+        filename: The filename of the attachment as it was set by the
+            sender.
     """
+
     data: bytes
     filename: str
 
@@ -52,8 +52,8 @@ class EmailMessage(typ.NamedTuple):
     """Represents an email accepted for notifying.
 
     Attributes:
-        email_message: The raw, unprocessed email message as represented by the
-            Python standard library.
+        email_message: The raw, unprocessed email message as represented
+            by the Python standard library.
         subject: The email subject.
         from_: The email sender address.
         to: The list of addresses the email is addressed to.
@@ -61,6 +61,7 @@ class EmailMessage(typ.NamedTuple):
         body_format: The type of the contents of the email.
         attachments: The email attachments.
     """
+
     email_message: StdlibEmailMessage
     subject: str
     from_: str
@@ -71,24 +72,27 @@ class EmailMessage(typ.NamedTuple):
 
 
 class AppriseNotification(typ.NamedTuple):
-    """Encapsulates the information needed to submit a notification to Apprise.
+    """The information needed to submit a notification to Apprise.
 
     Attributes:
         config: The Apprise configuration file to use, as a string.
         title: The notification title.
         body: The notification body.
-        notify_type: The class of notification (info/success/warning/failure).
+        notify_type: The class of notification
+            (info/success/warning/failure).
         body_format: The content type (text/html/markdown) of the body.
-        attachments: A list of attachments to send with the notification.
-        config_format: The format of the configuration file. If None, Apprise
-            will autodetect (with some slight overhead).
+        attachments: A list of attachments to send with the
+            notification.
+        config_format: The format of the configuration file. If None,
+            Apprise will autodetect (with some slight overhead).
         asset: The Apprise asset, which controls the icon sent with the
             notification. If None, use some flavor of the MsgFlock logo.
-        tag: Only notify the Apprise URLs with these tags. If None, notify
-            them all.
+        tag: Only notify the Apprise URLs with these tags. If None,
+            notify them all.
         route: The recipient (configuration key) that produced this
             notification, for the message log and hit counters.
     """
+
     config: str
     title: str
     body: str
@@ -106,9 +110,9 @@ class Router(metaclass=ABCMeta):  # pylint: disable=too-few-public-methods
 
     @abstractmethod
     async def email_to_apprise(
-        self, logger: Logger, email: EmailMessage, auth_data: typ.Any, **kwargs) \
-            -> typ.AsyncGenerator[AppriseNotification, None]:
-        """Converts an email into one or multiple Apprise notifications."""
-        # Needed to pass mypy, which fails to realize this is an async generator.
-        # See https://github.com/python/mypy/issues/5070
+        self, logger: Logger, email: EmailMessage, auth_data: typ.Any, **kwargs
+    ) -> typ.AsyncGenerator[AppriseNotification, None]:
+        """Convert an email into one or more Apprise notifications."""
+        # Needed to pass mypy, which fails to realize this is an async
+        # generator. See https://github.com/python/mypy/issues/5070
         yield AppriseNotification(config='', title='', body='')

@@ -1,6 +1,4 @@
-"""
-User accounts and roles, password hashing and login throttling.
-"""
+"""User accounts and roles, password hashing and login throttling."""
 
 from __future__ import annotations
 
@@ -15,14 +13,19 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from argon2 import PasswordHasher
-from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+from argon2.exceptions import (
+    InvalidHashError,
+    VerificationError,
+    VerifyMismatchError,
+)
 
 MIN_PASSWORD_LENGTH = 10
 
 _logger = logging.getLogger(__name__)
 
 _hasher = PasswordHasher()
-# Verified against when the user name is unknown, so timing doesn't reveal it.
+# Verified against when the user name is unknown, so timing doesn't
+# reveal it.
 _DUMMY_HASH = _hasher.hash(secrets.token_urlsafe(16))
 
 
@@ -36,7 +39,7 @@ def _write_private(path: Path, text: str) -> None:
 
 
 def secret_key(data_dir: Path) -> str:
-    """The key that signs session cookies, created on first use."""
+    """Return the key that signs session cookies (made on first use)."""
     path = data_dir / 'session.key'
     if not path.exists():
         _write_private(path, secrets.token_urlsafe(48))
@@ -58,7 +61,7 @@ _NAME_FORBIDDEN = set('/\\<>"\'`')
 
 
 def role_at_least(role: typ.Optional[str], needed: str) -> bool:
-    """True if `role` grants at least what `needed` does."""
+    """Return True if `role` grants at least what `needed` does."""
     if role not in ROLES:
         return False
     return ROLES.index(role) >= ROLES.index(needed)
@@ -68,7 +71,10 @@ def check_username(name: str) -> None:
     """Raise ValueError if a user name is not usable."""
     if not name or len(name) > 128:
         raise ValueError('Enter a user name of at most 128 characters.')
-    if any(c.isspace() or c in _NAME_FORBIDDEN or not c.isprintable() for c in name):
+    if any(
+        c.isspace() or c in _NAME_FORBIDDEN or not c.isprintable()
+        for c in name
+    ):
         raise ValueError('Use a user name without spaces, quotes or slashes.')
 
 
@@ -80,17 +86,18 @@ class User:
         name: The user name, also shown in the header.
         role: viewer, editor or admin.
         source: How the user signs in: local (password), oidc or header.
-        role_from: "groups" when the role comes from the identity provider's
-            groups at each sign-in, "manual" when an admin set it.
+        role_from: "groups" when the role comes from the identity
+            provider's groups at each sign-in, "manual" when an admin
+            set it.
         disabled: Disabled users cannot sign in.
         email: The email address from single sign-on, if any.
-        subject: For single sign-on accounts, the identity provider's issuer
-            and the user's `sub` there, recorded at the first sign-in. Later
-            sign-ins must come from the same identity.
+        subject: For single sign-on accounts, the identity provider's
+            issuer and the user's `sub` there, recorded at the first
+            sign-in. Later sign-ins must come from the same identity.
         changed: When the password, role or status last changed.
-        session_gen: A random value that every session of this user carries.
-            Changing it (new password, disabled account, sign-out) ends all
-            the user's sessions.
+        session_gen: A random value that every session of this user
+            carries. Changing it (new password, disabled account,
+            sign-out) ends all the user's sessions.
         created: When the account was created.
         last_login: When the user last signed in.
     """
@@ -114,7 +121,7 @@ class User:
         return self.source == 'local' and bool(self.hash)
 
     def to_json(self) -> dict[str, typ.Any]:
-        """The stored form."""
+        """Return the form stored in users.json."""
         data = asdict(self)
         data.pop('name')
         if not data['hash']:
@@ -124,7 +131,8 @@ class User:
     @classmethod
     def from_json(cls, name: str, data: dict[str, typ.Any]) -> User:
         """Read a stored user, ignoring unknown keys."""
-        known = {f for f in cls.__dataclass_fields__}  # pylint: disable=no-member
+        # pylint: disable-next=no-member
+        known = {f for f in cls.__dataclass_fields__}
         values = {k: v for k, v in data.items() if k in known and k != 'name'}
         user = cls(name=name, **values)
         if user.role not in ROLES:
@@ -133,10 +141,14 @@ class User:
 
 
 class UserStore:
-    """The accounts of the web interface, kept in users.json in the data
-    folder. Passwords are stored as Argon2 hashes."""
+    """The accounts of the web interface.
+
+    They are kept in users.json in the data folder. Passwords are stored
+    as Argon2 hashes.
+    """
 
     def __init__(self, data_dir: Path) -> None:
+        """Open the accounts in `data_dir`, migrating older versions."""
         self.path = data_dir / 'users.json'
         self.legacy_path = data_dir / 'admin.json'
         self.setup_token_path = data_dir / 'setup-token'
@@ -144,8 +156,10 @@ class UserStore:
         self._migrate()
 
     def _migrate(self) -> None:
-        """Turn the single admin account of earlier versions into the first
-        user, with the admin role."""
+        """Turn the single admin account of old versions into a user.
+
+        It becomes the first user, with the admin role.
+        """
         if self.path.exists() or not self.legacy_path.exists():
             return
         data = json.loads(self.legacy_path.read_text(encoding='utf-8'))
@@ -158,10 +172,17 @@ class UserStore:
             created=int(data.get('changed', now)),
         )
         self._save({user.name: user})
-        self.legacy_path.replace(self.legacy_path.with_suffix('.json.migrated'))
+        self.legacy_path.replace(
+            self.legacy_path.with_suffix('.json.migrated')
+        )
         _logger.info('Moved admin account "%s" to users.json', user.name)
 
     def _load(self) -> dict[str, User]:
+        """Read users.json.
+
+        Accounts saved before session generations existed get one, which
+        signs them out once.
+        """
         if not self.path.exists():
             return {}
         data = json.loads(self.path.read_text(encoding='utf-8'))
@@ -173,8 +194,8 @@ class UserStore:
         }
         missing = [u for u in loaded.values() if not u.session_gen]
         if missing:
-            # Accounts from before session generations; their old sessions
-            # carry none, so they sign in once more.
+            # Accounts from before session generations; their old
+            # sessions carry none, so they sign in once more.
             with self._lock:
                 for user in missing:
                     user.session_gen = _new_gen()
@@ -182,30 +203,39 @@ class UserStore:
         return loaded
 
     def _save(self, users: dict[str, User]) -> None:
-        data = {'version': 1, 'users': {n: u.to_json() for n, u in users.items()}}
+        data = {
+            'version': 1,
+            'users': {n: u.to_json() for n, u in users.items()},
+        }
         _write_private(self.path, json.dumps(data, indent=1))
 
     def configured(self) -> bool:
-        """True once any account exists."""
+        """Return True once any account exists."""
         with self._lock:
             return bool(self._load())
 
     def all(self) -> list[User]:
-        """Every account, sorted by name."""
+        """Return every account, sorted by name."""
         with self._lock:
-            return sorted(self._load().values(), key=lambda u: u.name.casefold())
+            return sorted(
+                self._load().values(), key=lambda u: u.name.casefold()
+            )
 
     def get(self, name: str) -> typ.Optional[User]:
-        """The account with this name, if there is one."""
+        """Return the account with this name, if there is one."""
         with self._lock:
             return self._load().get(name)
 
-    def active_admins(self, users: typ.Optional[dict[str, User]] = None) -> int:
+    def active_admins(
+        self, users: typ.Optional[dict[str, User]] = None
+    ) -> int:
         """How many enabled admins there are."""
         with self._lock:
             users = users if users is not None else self._load()
             return sum(
-                1 for u in users.values() if u.role == 'admin' and not u.disabled
+                1
+                for u in users.values()
+                if u.role == 'admin' and not u.disabled
             )
 
     def add_local(self, name: str, password: str, role: str) -> User:
@@ -220,8 +250,12 @@ class UserStore:
                 raise ValueError(f'There is already a user named "{name}".')
             now = int(time.time())
             user = User(
-                name=name, role=role, hash=_hasher.hash(password), changed=now,
-                created=now, session_gen=_new_gen(),
+                name=name,
+                role=role,
+                hash=_hasher.hash(password),
+                changed=now,
+                created=now,
+                session_gen=_new_gen(),
             )
             users[name] = user
             self._save(users)
@@ -229,8 +263,10 @@ class UserStore:
         return user
 
     def add_external(self, name: str, role: str, source: str) -> User:
-        """Create a single sign-on account before its first sign-in, with a
-        role chosen by an admin."""
+        """Create a single sign-on account before its first sign-in.
+
+        An admin chooses its role.
+        """
         check_username(name)
         if role not in ROLES or source not in ('oidc', 'header'):
             raise ValueError('Choose a role and how the user signs in.')
@@ -240,7 +276,11 @@ class UserStore:
                 raise ValueError(f'There is already a user named "{name}".')
             now = int(time.time())
             user = User(
-                name=name, role=role, source=source, changed=now, created=now,
+                name=name,
+                role=role,
+                source=source,
+                changed=now,
+                created=now,
                 session_gen=_new_gen(),
             )
             users[name] = user
@@ -283,14 +323,15 @@ class UserStore:
                 )
             user.changed = int(time.time())
             if password is not None or disabled:
-                # A new password or a disabled account ends every session. A
-                # new role applies to open sessions at the next request.
+                # A new password or a disabled account ends every
+                # session. A new role applies to open sessions at the
+                # next request.
                 user.session_gen = _new_gen()
             self._save(users)
             return user
 
     def end_sessions(self, name: str) -> None:
-        """Sign the user out everywhere: every session they have ends."""
+        """Sign the user out everywhere: all their sessions end."""
         with self._lock:
             users = self._load()
             if name in users:
@@ -298,9 +339,11 @@ class UserStore:
                 self._save(users)
 
     def unlink(self, name: str) -> User:
-        """Forget the single sign-on identity an account is tied to, so the
-        next sign-in with its name ties it again (for example after moving to
-        another identity provider)."""
+        """Forget the single sign-on identity an account is tied to.
+
+        The next sign-in with its name ties it again (for example after
+        moving to another identity provider).
+        """
         with self._lock:
             users = self._load()
             user = users.get(name)
@@ -313,7 +356,10 @@ class UserStore:
             return user
 
     def delete(self, name: str) -> None:
-        """Remove an account. Refuses to remove the last enabled admin."""
+        """Remove an account.
+
+        Refuses to remove the last enabled admin.
+        """
         with self._lock:
             users = self._load()
             if users.pop(name, None) is None:
@@ -323,8 +369,11 @@ class UserStore:
             self._save(users)
 
     def verify(self, name: str, password: str) -> typ.Optional[User]:
-        """Check a password login. Returns the user, or None. Rehashes the
-        password if the Argon2 parameters changed."""
+        """Check a password login.
+
+        Returns the user, or None. Rehashes the password if the Argon2
+        parameters changed.
+        """
         user = self.get(name)
         if user is None or not user.has_password:
             try:
@@ -362,18 +411,19 @@ class UserStore:
         email: str = '',
         subject: str = '',
     ) -> User:
-        """Sign in a user that the identity provider or proxy vouched for.
+        """Sign in a user vouched for by the identity provider or proxy.
 
         `role` is the role their groups map to, or None when no group
-        matched. A new user needs a role. A known user whose role came from
-        groups gets the new role, and is refused when no group matches any
-        more; a role an admin set by hand is kept when no group matches.
+        matched. A new user needs a role. A known user whose role came
+        from groups gets the new role, and is refused when no group
+        matches any more; a role an admin set by hand is kept when no
+        group matches.
 
-        `subject` identifies the user at an OpenID Connect provider (issuer
-        and `sub`). An account is found by its subject first, so a changed
-        user name at the provider keeps the same account. An account found
-        by name must sign in the way it was created, and once tied to a
-        subject it only accepts that subject.
+        `subject` identifies the user at an OpenID Connect provider
+        (issuer and `sub`). An account is found by its subject first, so
+        a changed user name at the provider keeps the same account. An
+        account found by name must sign in the way it was created, and
+        once tied to a subject it only accepts that subject.
 
         Raises PermissionError with a message for the user when refused.
         """
@@ -384,8 +434,10 @@ class UserStore:
             if subject:
                 user = next(
                     (
-                        u for u in users.values()
-                        if u.source == source and u.subject
+                        u
+                        for u in users.values()
+                        if u.source == source
+                        and u.subject
                         and secrets.compare_digest(u.subject, subject)
                     ),
                     None,
@@ -400,8 +452,13 @@ class UserStore:
                         'add you to a MsgFlock group or to the Users page.'
                     )
                 user = User(
-                    name=name, role=role, source=source, role_from='groups',
-                    subject=subject, changed=now, created=now,
+                    name=name,
+                    role=role,
+                    source=source,
+                    role_from='groups',
+                    subject=subject,
+                    changed=now,
+                    created=now,
                     session_gen=_new_gen(),
                 )
                 users[name] = user
@@ -425,17 +482,20 @@ class UserStore:
                     ):
                         raise PermissionError(
                             f'"{name}" belongs to another single sign-on '
-                            'account. An admin can unlink it on the Users page '
-                            'if the account moved.'
+                            'account. An admin can unlink it on the Users '
+                            'page if the account moved.'
                         )
                     if not user.subject:
                         user.subject = subject
                         _logger.info(
                             'Tied %s user "%s" to its single sign-on identity',
-                            source, user.name,
+                            source,
+                            user.name,
                         )
                 if user.disabled:
-                    raise PermissionError(f'The user "{user.name}" is disabled.')
+                    raise PermissionError(
+                        f'The user "{user.name}" is disabled.'
+                    )
                 if role is not None:
                     if role != user.role or user.role_from != 'groups':
                         user.role = role
@@ -452,8 +512,10 @@ class UserStore:
             return user
 
     def reset_admin(self, name: str, password: str) -> None:
-        """Create or reset a local admin from the environment, as a way back
-        in when nobody can sign in."""
+        """Create or reset a local admin from the environment.
+
+        This is a way back in when nobody can sign in.
+        """
         check_username(name)
         check_password(password)
         with self._lock:
@@ -472,9 +534,11 @@ class UserStore:
         self.setup_token_path.unlink(missing_ok=True)
 
     def setup_token(self) -> str:
-        """A one-time token needed to create the first admin account. It is
-        printed to the log, so only someone with access to the server can
-        finish setup."""
+        """Return the one-time token needed to create the first admin.
+
+        It is printed to the log, so only someone with access to the
+        server can finish setup.
+        """
         if not self.setup_token_path.exists():
             _write_private(self.setup_token_path, secrets.token_urlsafe(18))
         return self.setup_token_path.read_text(encoding='utf-8').strip()

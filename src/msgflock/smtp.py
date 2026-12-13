@@ -1,6 +1,4 @@
-"""
-This is the SMTP server functionality for MsgFlock.
-"""
+"""This is the SMTP server functionality for MsgFlock."""
 
 from __future__ import annotations
 
@@ -28,8 +26,8 @@ import msgflock.router as r
 class AppriseNotifyFailure(Exception):
     """Exception raised when Apprise fails to deliver a notification.
 
-    Note: Apprise does not provide any information about the reason for the
-    failure.
+    Note: Apprise does not provide any information about the reason for
+    the failure.
     """
 
 
@@ -39,39 +37,53 @@ class UnreadableMultipart(Exception):
     Attributes:
         message: The multipart email part.
     """
+
     message: StdlibEmailMessage
 
     def __init__(self, message: StdlibEmailMessage) -> None:
+        """Wrap a part of a multipart email as an Apprise attachment."""
         super().__init__(self)
         self.message = message
 
 
 class AppriseHandler(typ.NamedTuple):
-    """The aiosmtpd handler for MsgFlock. Dispatches Apprise notifications.
+    """The aiosmtpd handler for MsgFlock; dispatches notifications.
 
     Attributes:
         config: This server's MsgFlock configuration.
     """
+
     config: MsgFlockConfig
 
     # pylint: disable=invalid-name,unused-argument,too-many-arguments
-    async def handle_RCPT(self, server: SMTP, session: Session, envelope: Envelope,
-                          address: str, rcpt_options: list[str]) -> str:
-        """Called during RCPT TO."""
+    async def handle_RCPT(  # noqa: N802 (aiosmtpd hook name)
+        self,
+        server: SMTP,
+        session: Session,
+        envelope: Envelope,
+        address: str,
+        rcpt_options: list[str],
+    ) -> str:
+        """Accept a recipient (aiosmtpd calls this for RCPT TO)."""
         self.config.logger.info('Added recipient: %s', address)
         envelope.rcpt_tos.append(address)
         return '250 OK'
 
     # pylint: disable=invalid-name,unused-argument
-    async def handle_DATA(self, server: SMTP, session: Session, envelope: Envelope) \
-            -> str:
-        """Called during DATA after the entire message ('SMTP content' as described
-        in RFC 5321) has been received."""
+    async def handle_DATA(  # noqa: N802 (aiosmtpd hook name)
+        self, server: SMTP, session: Session, envelope: Envelope
+    ) -> str:
+        """Route and deliver a message once DATA has been received.
+
+        aiosmtpd calls this after the entire message ('SMTP content' as
+        described in RFC 5321) has arrived.
+        """
         assert isinstance(envelope.content, bytes)
         peer = session.peer
         trace = activity.Trace(
             input='smtp',
-            client=str(peer[0]) if isinstance(peer, (tuple, list)) and peer
+            client=str(peer[0])
+            if isinstance(peer, (tuple, list)) and peer
             else str(peer or ''),
             login=_login_name(session),
             sender=str(envelope.mail_from or ''),
@@ -80,11 +92,18 @@ class AppriseHandler(typ.NamedTuple):
         )
         with activity.tracing(trace) as active:
             reply = await self._handle_data(session, envelope, active)
-        activity.finish(active, reply, 'rejected' if reply.startswith('554') else None)
+        activity.finish(
+            active, reply, 'rejected' if reply.startswith('554') else None
+        )
         return reply
 
-    async def _handle_data(self, session: Session, envelope: Envelope,
-                           trace: typ.Optional[activity.Trace]) -> str:
+    async def _handle_data(
+        self,
+        session: Session,
+        envelope: Envelope,
+        trace: typ.Optional[activity.Trace],
+    ) -> str:
+        """Parse, route and deliver a message `handle_DATA` received."""
         assert isinstance(envelope.content, bytes)
         parser = BytesParser(policy=email.policy.default)  # type: ignore
         message = parser.parsebytes(envelope.content)
@@ -92,56 +111,69 @@ class AppriseHandler(typ.NamedTuple):
         try:
             notification = _parsemessage(message, envelope)
         except UnreadableMultipart as mpe:
-            subparts = \
-                ' '.join(part.get_content_type() for part in mpe.message.iter_parts())
-            self.config.logger.error('Failed to parse %s message: [ %s ]',
-                                     mpe.message.get_content_type(), subparts)
+            subparts = ' '.join(
+                part.get_content_type() for part in mpe.message.iter_parts()
+            )
+            self.config.logger.error(
+                'Failed to parse %s message: [ %s ]',
+                mpe.message.get_content_type(),
+                subparts,
+            )
             if trace is not None:
                 trace.subject = str(message.get('Subject', ''))
                 trace.sender = str(message.get('From', trace.sender))
             return '554 could not read message'
-        self.config.logger.info('Accepted email: %s', _logmessage(notification))
+        self.config.logger.info(
+            'Accepted email: %s', _logmessage(notification)
+        )
         if trace is not None:
             trace.sender = str(notification.from_)
             trace.subject = str(notification.subject)
             trace.body = notification.body
             trace.html = notification.body_format == apprise.NotifyFormat.HTML
-            trace.attachments = [(a.filename, len(a.data))
-                                 for a in notification.attachments]
+            trace.attachments = [
+                (a.filename, len(a.data)) for a in notification.attachments
+            ]
 
         try:
-            to_send = [data async for data in self.config.router.email_to_apprise(
-                           logger=self.config.logger,
-                           email=notification,
-                           auth_data=session.auth_data,
-                           source='smtp',
-                           login=_login_name(session)
-                       )]
+            to_send = [
+                data
+                async for data in self.config.router.email_to_apprise(
+                    logger=self.config.logger,
+                    email=notification,
+                    auth_data=session.auth_data,
+                    source='smtp',
+                    login=_login_name(session),
+                )
+            ]
         except Exception as exc:  # pylint: disable=broad-except
             return f'450 router had internal exception: {exc}'
 
         results = await asyncio.gather(
             *(apprise_notify(self.config, data) for data in to_send),
-            return_exceptions=True
+            return_exceptions=True,
         )
         if any(isinstance(result, AppriseNotifyFailure) for result in results):
             self.config.logger.warning(
-                'Notification failed: %s', _logmessage(notification))
+                'Notification failed: %s', _logmessage(notification)
+            )
             return '450 failed to send notification'
 
         return '250 OK'
 
 
 def _login_name(session: Session) -> typ.Optional[str]:
-    """The SMTP login a session authenticated with, if any."""
+    """Return the SMTP login a session authenticated with, if any."""
     login = getattr(session, 'login_data', None)
     if isinstance(login, bytes):
         return login.decode('utf-8', errors='replace')
     return str(login) if login else None
 
 
-def _parsemessage(msg: StdlibEmailMessage, envelope: Envelope) -> r.EmailMessage:
-    """Parses an email message into an `EmailNotification`.
+def _parsemessage(
+    msg: StdlibEmailMessage, envelope: Envelope
+) -> r.EmailMessage:
+    """Parse an email message into an `EmailNotification`.
 
     Args:
         msg: The email message.
@@ -155,18 +187,27 @@ def _parsemessage(msg: StdlibEmailMessage, envelope: Envelope) -> r.EmailMessage
         body_part: StdlibEmailMessage
         try:
             py_body_part.get_content()
-        except KeyError:  # stdlib failed to read the content, which means multipart
+        except (
+            KeyError
+        ):  # stdlib failed to read the content, which means multipart
             body_part = _getmultiparttext(py_body_part)
         else:
             body_part = py_body_part
         body_content = contentmanager.raw_data_manager.get_content(body_part)
         is_html = body_part.get_content_subtype() == 'html'
-        body = (body_content.strip(),
-                apprise.NotifyFormat.HTML if is_html else apprise.NotifyFormat.TEXT)
+        body = (
+            body_content.strip(),
+            apprise.NotifyFormat.HTML
+            if is_html
+            else apprise.NotifyFormat.TEXT,
+        )
     else:
         body = None
-    attachments = [_parseattachment(part) for part in msg.iter_attachments()
-                   if isinstance(part, StdlibEmailMessage)]
+    attachments = [
+        _parseattachment(part)
+        for part in msg.iter_attachments()
+        if isinstance(part, StdlibEmailMessage)
+    ]
     return r.EmailMessage(
         email_message=msg,
         subject=msg.get('Subject', '[no subject]'),
@@ -175,7 +216,7 @@ def _parsemessage(msg: StdlibEmailMessage, envelope: Envelope) -> r.EmailMessage
         # Apprise will fail if no body is supplied.
         body=body[0] if body else '[no body]',
         body_format=body[1] if body else apprise.NotifyFormat.TEXT,
-        attachments=attachments
+        attachments=attachments,
     )
 
 
@@ -185,11 +226,21 @@ def _getmultiparttext(msg: StdlibEmailMessage) -> StdlibEmailMessage:
     if content_type in ('multipart/related', 'multipart/alternative'):
         parts = list(msg.iter_parts())
         # Look for these types of parts in descending order.
-        for parttype in ('multipart/alternative', 'multipart/related',
-                         'text/html', 'text/plain'):
-            found = \
-                next((p for p in parts if isinstance(p, StdlibEmailMessage)
-                     and p.get_content_type() == parttype), None)
+        for parttype in (
+            'multipart/alternative',
+            'multipart/related',
+            'text/html',
+            'text/plain',
+        ):
+            found = next(
+                (
+                    p
+                    for p in parts
+                    if isinstance(p, StdlibEmailMessage)
+                    and p.get_content_type() == parttype
+                ),
+                None,
+            )
             if found is not None:
                 return _getmultiparttext(found)
         raise UnreadableMultipart(msg)
@@ -197,7 +248,9 @@ def _getmultiparttext(msg: StdlibEmailMessage) -> StdlibEmailMessage:
 
 
 def _parseattachment(part: StdlibEmailMessage) -> r.EmailAttachment:
-    return r.EmailAttachment(data=part.get_content(), filename=part.get_filename(''))
+    return r.EmailAttachment(
+        data=part.get_content(), filename=part.get_filename('')
+    )
 
 
 def _logmessage(msg: r.EmailMessage) -> str:
@@ -207,22 +260,30 @@ def _logmessage(msg: r.EmailMessage) -> str:
     body_abridged = (msg.body.strip().split('\n')[0])[:20]
     body = f'{body_abridged} ({len(msg.body) / 1024:.1f}K)'
     attachments = ', '.join(
-        f'{a.filename} ({len(a.data) / 1024:.1f}K)' for a in msg.attachments)
+        f'{a.filename} ({len(a.data) / 1024:.1f}K)' for a in msg.attachments
+    )
 
     attachments_field = f' attach: [ {attachments} ]' if attachments else ''
-    return (f'address: [ {addresses} ] subject: [ {subject} ] '
-            f'body: [ {body} ]{attachments_field}')
+    return (
+        f'address: [ {addresses} ] subject: [ {subject} ] '
+        f'body: [ {body} ]{attachments_field}'
+    )
 
 
 async def apprise_notify(config: MsgFlockConfig, data: r.AppriseNotification):
-    """Send one notification through Apprise. Raises AppriseNotifyFailure.
+    """Send one notification through Apprise.
 
-    While a message is being recorded in the message log, each service is
-    notified on its own, so its result (and Apprise's reason for a failure)
-    can be logged."""
-    # A copy, so `asset:` settings of one recipient don't stay on the shared
-    # default for the next.
-    ap_config = apprise.AppriseConfig(asset=copy.copy(data.asset or r.DEFAULT_ASSET))
+    Raises AppriseNotifyFailure if it can't be delivered.
+
+    While a message is being recorded in the message log, each service
+    is notified on its own, so its result (and Apprise's reason for a
+    failure) can be logged.
+    """
+    # A copy, so `asset:` settings of one recipient don't stay on the
+    # shared default for the next.
+    ap_config = apprise.AppriseConfig(
+        asset=copy.copy(data.asset or r.DEFAULT_ASSET)
+    )
     ap_config.add_config(data.config, format=data.config_format)
     ap_instance = apprise.Apprise(ap_config)
 
@@ -231,15 +292,24 @@ async def apprise_notify(config: MsgFlockConfig, data: r.AppriseNotification):
         tag = MATCH_ALL_TAG if data.tag is None else data.tag
         services = list(ap_instance.find(tag=tag))
         results = await asyncio.gather(
-            *(_notify_one(config, data, service, trace) for service in services))
+            *(
+                _notify_one(config, data, service, trace)
+                for service in services
+            )
+        )
         if not services:
-            config.logger.warning('No Apprise URL of %s matches tag %s',
-                                  data.route or 'the recipient', data.tag)
+            config.logger.warning(
+                'No Apprise URL of %s matches tag %s',
+                data.route or 'the recipient',
+                data.tag,
+            )
         if not all(results):
             raise AppriseNotifyFailure
         return
 
-    attach_base = [_AttachMsgFlock(config, attach) for attach in data.attachments]
+    attach_base = [
+        _AttachMsgFlock(config, attach) for attach in data.attachments
+    ]
     extra: dict[str, typ.Any] = {} if data.tag is None else {'tag': data.tag}
     success = await ap_instance.async_notify(
         title=data.title,
@@ -247,9 +317,10 @@ async def apprise_notify(config: MsgFlockConfig, data: r.AppriseNotification):
         body_format=data.body_format,
         notify_type=data.notify_type,
         attach=attach_base,
-        **extra
+        **extra,
     )
-    # NOTE: This should probably be called by Apprise itself, but it isn't?
+    # NOTE: This should probably be called by Apprise itself, but it
+    # isn't?
     for base in attach_base:
         base.invalidate()
     if not success:
@@ -257,8 +328,11 @@ async def apprise_notify(config: MsgFlockConfig, data: r.AppriseNotification):
 
 
 def _service_label(service: typ.Any) -> tuple[str, str]:
-    """A service's name and a target that shows no secrets: the scheme and the
-    host of its URL, as Apprise prints it with privacy on."""
+    """Return a service's name and a target that shows no secrets.
+
+    The target is the scheme and the host of its URL, as Apprise prints
+    it with privacy on.
+    """
     name = str(getattr(service, 'service_name', '') or type(service).__name__)
     try:
         url = str(service.url(privacy=True))
@@ -270,17 +344,24 @@ def _service_label(service: typ.Any) -> tuple[str, str]:
     return name, target
 
 
-async def _notify_one(config: MsgFlockConfig, data: r.AppriseNotification,
-                      service: typ.Any, trace: activity.Trace) -> bool:
+async def _notify_one(
+    config: MsgFlockConfig,
+    data: r.AppriseNotification,
+    service: typ.Any,
+    trace: activity.Trace,
+) -> bool:
     """Notify a single service and record the result on the trace."""
     name, target = _service_label(service)
     single = apprise.Apprise(asset=data.asset or r.DEFAULT_ASSET)
     single.add(service)
-    attach_base = [_AttachMsgFlock(config, attach) for attach in data.attachments]
+    attach_base = [
+        _AttachMsgFlock(config, attach) for attach in data.attachments
+    ]
     start = time.monotonic()
     error = ''
 
     def send() -> tuple[bool, list[str]]:
+        """Notify one service; return its result and Apprise's log."""
         with activity.capture_errors() as messages:
             sent = single.notify(
                 title=data.title,
@@ -292,21 +373,30 @@ async def _notify_one(config: MsgFlockConfig, data: r.AppriseNotification,
         return bool(sent), messages
 
     try:
-        # to_thread copies the context, so Apprise's log lines are captured
-        # for this delivery only.
+        # to_thread copies the context, so Apprise's log lines are
+        # captured for this delivery only.
         ok, messages = await asyncio.to_thread(send)
         if not ok:
-            error = activity.error_text(messages) or \
-                'Apprise reported a failure without a reason'
+            error = (
+                activity.error_text(messages)
+                or 'Apprise reported a failure without a reason'
+            )
     except Exception as exc:  # pylint: disable=broad-except
         ok = False
         error = activity.mask_urls(f'{type(exc).__name__}: {exc}')
     finally:
         for base in attach_base:
             base.invalidate()
-    trace.delivered(activity.Delivery(
-        rule=data.route, service=name, target=target, ok=ok, error=error,
-        ms=int((time.monotonic() - start) * 1000)))
+    trace.delivered(
+        activity.Delivery(
+            rule=data.route,
+            service=name,
+            target=target,
+            ok=ok,
+            error=error,
+            ms=int((time.monotonic() - start) * 1000),
+        )
+    )
     return ok
 
 
@@ -319,17 +409,24 @@ class _AttachMsgFlock(AttachBase):
         config: The MsgFlock configuration to use.
         attach: The `Attachment` instance.
     """
+
     location = ContentLocation.LOCAL
 
     _mrfile = None  # Satisfy mypy by initializing as an Optional.
 
-    def __init__(self, config: MsgFlockConfig,
-                 attach: r.EmailAttachment, **kwargs: typ.Any) -> None:
+    def __init__(
+        self,
+        config: MsgFlockConfig,
+        attach: r.EmailAttachment,
+        **kwargs: typ.Any,
+    ) -> None:
+        """Wrap `attach`; `config` provides the logger."""
         super().__init__(**kwargs)
         self._mrconfig = config
         self._mrattach = attach
 
     def download(self) -> bool:
+        """Write the attachment to a temporary file for Apprise."""
         self.invalidate()
 
         with NamedTemporaryFile(delete=False) as tfile:
@@ -341,13 +438,15 @@ class _AttachMsgFlock(AttachBase):
         return True  # Indicates the "download" was successful.
 
     def invalidate(self) -> None:
+        """Delete the temporary file, if any."""
         tfile = self._mrfile
         if tfile:
             try:
                 os.remove(tfile.name)
             except (FileNotFoundError, OSError):
                 self._mrconfig.logger.info(
-                    'Failed to delete attachment file: %s', tfile.name)
+                    'Failed to delete attachment file: %s', tfile.name
+                )
             self._mrfile = None
         super().invalidate()
 
@@ -356,5 +455,6 @@ class _AttachMsgFlock(AttachBase):
 
     @staticmethod
     def parse_url(  # type: ignore
-            url: str, **kwargs: typ.Any) -> typ.Dict[str, typ.Any]:
+        url: str, **kwargs: typ.Any
+    ) -> typ.Dict[str, typ.Any]:
         return {}
