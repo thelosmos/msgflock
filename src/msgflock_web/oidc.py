@@ -264,3 +264,38 @@ def claim_groups(claims: dict[str, typ.Any], name: str) -> list[str]:
     if isinstance(value, list):
         return [str(g) for g in value]
     return []
+
+
+def email_verified(claims: dict[str, typ.Any]) -> bool:
+    """True if the provider says the user's email address is verified. Some
+    providers send the claim as the string "true"."""
+    value = claims.get('email_verified')
+    if isinstance(value, str):
+        return value.strip().lower() == 'true'
+    return value is True
+
+
+def oidc_subject(claims: dict[str, typ.Any]) -> str:
+    """The user's stable identity: the issuer and the `sub` claim, which
+    the provider never reuses for another user (unlike a user name or an
+    email address)."""
+    return f'{claims.get("iss", "")} {claims.get("sub", "")}'
+
+
+def oidc_username(claims: dict[str, typ.Any], claim: str) -> str:
+    """The MsgFlock user name for a sign-in: the configured claim, or the
+    email address when that claim is missing. An email address is only used
+    when the provider has verified it, because users can often type any
+    address into their profile."""
+    for name in (claim, 'email') if claim != 'email' else ('email',):
+        value = claims.get(name)
+        if not isinstance(value, (str, int)) or not str(value).strip():
+            continue
+        if name == 'email' and not email_verified(claims):
+            raise OidcError(
+                'The identity provider sent an email address that it has not '
+                'verified, so it cannot be used as the user name. Verify it '
+                f'there, or set the user name claim to one that is (now "{claim}").'
+            )
+        return str(value).strip()
+    raise OidcError(f'The identity provider sent no "{claim}" claim.')

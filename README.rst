@@ -284,6 +284,11 @@ configs.<name>                         dictionary ``<name>`` denotes the email a
                                                   The dictionary value is the Apprise
                                                   `YAML configuration <https://github.com/caronc/apprise/wiki/config_yaml>`_
                                                   itself, exactly as it would be specified in a standalone file for Apprise.
+                                                  Two exceptions: ``include`` is ignored, and under ``asset`` only
+                                                  ``app_id``, ``app_desc``, ``app_url``, ``theme``, ``default_extension``,
+                                                  ``body_format``, ``lang``/``language``, ``timezone``/``tz``,
+                                                  ``interpret_escapes``, ``encoding``, ``async_mode`` and
+                                                  ``secure_logging`` are used (others could point Apprise at local files).
 
                                                   In addition to the Apprise configuration, some MsgFlock-exclusive options
                                                   can be specified under this key. See the ``msgflock`` options below.
@@ -491,7 +496,8 @@ underlying JSON structure, a useful aid.
           - discord://WEBHOOK_ID/WEBHOOK_TOKEN
           # You can also insert environment variables, a feature lifted directly
           # from Home Assistant. This is useful for reading secrets from
-          # container orchestrators like Kubernetes.
+          # container orchestrators like Kubernetes. Names starting with
+          # MSGFLOCK_WEB_ are reserved for the web interface and can't be read.
           - !env_var MY_SECRET_URL
 
     # Finally, you can enable TLS encryption and/or SMTP authentication if you

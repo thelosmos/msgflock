@@ -324,6 +324,36 @@ def _parse_simple_key(logger: Logger, key: str) -> _Key:
     return _Key(user=key)
 
 
+SAFE_ASSET_KEYS = frozenset({
+    'app_id', 'app_desc', 'app_url', 'theme', 'default_extension',
+    'body_format', 'lang', 'language', 'timezone', 'tz', 'interpret_escapes',
+    'encoding', 'async_mode', 'secure_logging',
+})
+"""Apprise `asset:` keys a recipient may set. Others (such as image paths or
+the storage folder) could make Apprise read or write local files, and the
+configuration can be edited by users who are not admins."""
+
+
+def _check_apprise_keys(logger: Logger, key: str, config: dict[str, typ.Any]) -> None:
+    """Drop Apprise directives that reach outside the recipient."""
+    if 'include' in config:
+        logger.warning("Config '%s': 'include' is not supported and was ignored",
+                       key)
+        config.pop('include')
+    asset = config.get('asset')
+    if asset is None:
+        return
+    if not isinstance(asset, dict):
+        logger.warning("Config '%s': 'asset' is not a mapping and was ignored",
+                       key)
+        config.pop('asset')
+        return
+    for name in [k for k in asset if str(k) not in SAFE_ASSET_KEYS]:
+        logger.warning("Config '%s': Apprise asset key '%s' is not allowed and "
+                       "was ignored", key, name)
+        asset.pop(name)
+
+
 def _load_simple_sender(
         logger: Logger, key: str, config: dict[str, typ.Any]) -> _SimpleSender:
     if not isinstance(config, dict):
@@ -338,6 +368,7 @@ def _load_simple_sender(
     # Extract MsgFlock-specific values.
     mr_config = config.get('msgflock', {})
     config.pop('msgflock', None)
+    _check_apprise_keys(logger, key, config)
     title_template = mr_config.get('title_template', '$subject ($from)')
     body_template = mr_config.get('body_template', '$body')
     body_format = mr_config.get('body_format', None)

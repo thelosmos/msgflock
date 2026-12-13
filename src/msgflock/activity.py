@@ -38,6 +38,11 @@ SPECIAL_COUNTERS = (UNKNOWN, NO_MATCH, INVALID)
 
 DEFAULTS = {'retention_days': 7, 'max_messages': 5000, 'store_preview': 1}
 PREVIEW_CHARS = 200
+FIELD_CHARS = 500
+"""Longest subject, sender, recipient or file name kept in the log. They come
+from whoever sends the message, so they are cut to keep rows small."""
+MAX_LISTED = 50
+"""Most recipients or attachments kept per message."""
 _ERROR_CHARS = 500
 
 STATUSES = {
@@ -58,6 +63,12 @@ def mask_urls(text: str) -> str:
     """Hide everything after the scheme of URLs in a text: Apprise URLs carry
     tokens and passwords."""
     return _URL.sub(lambda m: f'{m.group(1)}://…', text)
+
+
+def clip(text: typ.Optional[str], limit: int = FIELD_CHARS) -> str:
+    """Cut a text field that the sender controls to `limit` characters."""
+    text = text or ''
+    return text if len(text) <= limit else text[:limit - 1] + '…'
 
 
 def preview(body: str, html: bool = False) -> str:
@@ -365,10 +376,17 @@ class ActivityLog:
                     'recipients, subject, size, attachments, preview, status, '
                     'response, routes, deliveries, rules, ms) '
                     'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                    (trace.started, trace.input, trace.client, trace.login,
-                     trace.sender, json.dumps(trace.recipients), trace.subject,
-                     trace.size, json.dumps(trace.attachments), text, status,
-                     response, json.dumps(trace.routes), json.dumps(deliveries),
+                    (trace.started, trace.input, clip(trace.client),
+                     clip(trace.login) if trace.login is not None else None,
+                     clip(trace.sender),
+                     json.dumps([clip(a) for a in trace.recipients[:MAX_LISTED]]),
+                     clip(trace.subject), trace.size,
+                     json.dumps([(clip(n), size) for n, size
+                                 in trace.attachments[:MAX_LISTED]]),
+                     text, status, clip(response, _ERROR_CHARS),
+                     json.dumps([(clip(a), rule, outcome) for a, rule, outcome
+                                 in trace.routes[:MAX_LISTED]]),
+                     json.dumps(deliveries),
                      ''.join(f'|{r}|' for r in rules),
                      int((now - trace.started) * 1000)))
                 for _, rule, outcome in trace.routes:

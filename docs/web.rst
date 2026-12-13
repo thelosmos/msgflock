@@ -36,7 +36,12 @@ What it does
   is remembered in this browser (a ``msgflock_theme`` cookie).
 
 Values can be written as ``!env_var NAME [default]`` in any field to read them
-from the environment, as in a hand-written file.
+from the environment, as in a hand-written file. Variables whose names start
+with ``MSGFLOCK_WEB_`` are never read this way: they hold the web interface's
+own settings and secrets (the admin password, the single sign-on client
+secret), and editors must not be able to send them somewhere. Other variables
+can be read by anyone who may edit recipients, so keep only secrets meant for
+the configuration in MsgFlock's environment.
 
 Every save is validated with MsgFlock's own configuration loader and with
 Apprise before it is written. Invalid changes are refused with the reason, so
@@ -75,6 +80,12 @@ is open to anyone who can reach its port. Each token has a name. To send a
 token's or login's messages somewhere of their own, tick only "Apprise API"
 under "Arrives through" on a recipient and put the name under "Login is"
 (``match.input: api`` and ``match.login: <name>`` in the YAML). It listens on port 8000 by default.
+
+Limits: a request body (including attachments) can be at most 32 MB, or the
+API answers ``413``. After five requests with wrong credentials, a client
+address gets ``429`` for five minutes; SMTP logins are limited the same way
+(``454``). Requests with wrong or missing credentials are not written to the
+message log, so nobody can push real messages out of it.
 
 Running it
 ==========
@@ -138,6 +149,8 @@ email gets ``450`` and an Apprise API request gets ``424``.
   (turn this off under *Log settings*; turning it off also removes the stored
   previews). Service URLs are reduced to scheme and host, and URLs in error
   messages are masked, so tokens and passwords are never written to the log.
+  Subject, sender, addresses and file names are cut to 500 characters, and
+  at most 50 addresses or files are kept per message.
 - **Retention**: 7 days or 5,000 messages by default, whichever limit comes
   first. Change both under *Log settings*.
 - **Who sees what**: every role sees the log; only editors and admins see body
@@ -211,9 +224,20 @@ the provider with the redirect URL the page shows
 and secret. MsgFlock reads the provider's discovery document and uses the
 authorization code flow with PKCE, state and nonce, and checks the ID token's
 signature, issuer, audience and expiry. The user name comes from
-``preferred_username`` (or ``email``), and groups from the ``groups`` claim or
+``preferred_username`` (or ``email``, but only when the provider marks it
+verified with ``email_verified``), and groups from the ``groups`` claim or
 the userinfo endpoint; a dotted claim name such as ``realm_access.roles``
 reaches nested claims (Keycloak).
+
+At its first sign-in, an account is tied to the provider's issuer and the
+user's ``sub`` claim, which the provider never gives to anyone else. Later
+sign-ins must come from that identity, so someone who changes their user name
+at the provider to match an existing account is refused, and a user who is
+renamed at the provider keeps their account. An account an admin adds ahead
+of time is tied at its first sign-in, so add one only if users can't choose
+their own user name at the provider (or use a verified ``email``). If an
+account moves to a new provider, an admin clicks **Unlink** on the Users page
+and the next sign-in with that name ties it again.
 
 **Trusted proxy headers** are for a reverse proxy that signs people in itself
 (Authelia, Authentik's proxy outpost, oauth2-proxy, Cloudflare Access,
@@ -234,7 +258,15 @@ none. An admin can also add a single sign-on user on the Users page with a
 role of its own; that role is kept when none of their groups match, which is
 useful with providers that don't send groups. A single sign-on name that
 matches a password account is refused, so a provider can't take over a
-local account.
+local account, and an account added for proxy headers can't sign in through
+OpenID Connect (or the other way round).
+
+**Sessions** last ``MSGFLOCK_WEB_SESSION_HOURS``. "Sign out" ends every
+session of that user, on all devices, so a copied session cookie stops
+working too. A new password or a disabled account also ends them; a new role
+applies to open sessions at once. After five failed password sign-ins from
+one address, that address waits five minutes; after ten failed attempts on
+one user name from any addresses, that name waits two minutes.
 
 Once single sign-on works you can turn off password sign-in. If that locks
 you out, set ``MSGFLOCK_WEB_LOCAL_LOGIN=on`` and restart.

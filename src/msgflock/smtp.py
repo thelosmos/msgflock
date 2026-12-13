@@ -5,6 +5,7 @@ This is the SMTP server functionality for MsgFlock.
 from __future__ import annotations
 
 import asyncio
+import copy
 import email.policy
 import os
 import time
@@ -219,7 +220,9 @@ async def apprise_notify(config: MsgFlockConfig, data: r.AppriseNotification):
     While a message is being recorded in the message log, each service is
     notified on its own, so its result (and Apprise's reason for a failure)
     can be logged."""
-    ap_config = apprise.AppriseConfig(asset=data.asset or r.DEFAULT_ASSET)
+    # A copy, so `asset:` settings of one recipient don't stay on the shared
+    # default for the next.
+    ap_config = apprise.AppriseConfig(asset=copy.copy(data.asset or r.DEFAULT_ASSET))
     ap_config.add_config(data.config, format=data.config_format)
     ap_instance = apprise.Apprise(ap_config)
 

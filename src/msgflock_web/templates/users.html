@@ -9,7 +9,7 @@
   {% for u in users %}
   <tr>
     <td><strong>{{ u.name }}</strong>{% if u.name == me.name %} <span class="badge">you</span>{% endif %}{% if u.disabled %} <span class="badge off">disabled</span>{% endif %}{% if u.email %}<br><span class="muted">{{ u.email }}</span>{% endif %}</td>
-    <td>{{ sources.get(u.source, u.source) }}</td>
+    <td>{{ sources.get(u.source, u.source) }}{% if u.source == 'oidc' %}<br><span class="muted">{{ 'linked to its identity' if u.subject else 'links at next sign-in' }}</span>{% endif %}</td>
     <td>
       <form method="post" action="/users">
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="role"><input type="hidden" name="name" value="{{ u.name }}">
@@ -25,6 +25,12 @@
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="password"><input type="hidden" name="name" value="{{ u.name }}">
         <input name="password" type="password" minlength="10" autocomplete="new-password" placeholder="New password" aria-label="New password for {{ u.name }}" required>
         <button class="small">Reset</button>
+      </form>
+      {% endif %}
+      {% if u.source == 'oidc' and u.subject %}
+      <form method="post" action="/users" data-confirm="Unlink {{ u.name }} from its single sign-on identity? The next sign-in with this user name takes the account over.">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="unlink"><input type="hidden" name="name" value="{{ u.name }}">
+        <button class="small">Unlink</button>
       </form>
       {% endif %}
       {% if u.name != me.name %}
@@ -60,7 +66,7 @@
       <label>Password <input name="password" type="password" minlength="10" autocomplete="new-password"></label>
       <label>Confirm password <input name="confirm" type="password" minlength="10" autocomplete="new-password"></label>
     </div>
-    <p class="muted">Leave the passwords empty for single sign-on users. Adding one ahead of time gives them a role even when none of their groups is mapped to a role. Users whose groups map to a role are added at their first sign-in{% if not sso %}, once single sign-on is set up on the <a href="/signin">Sign-in</a> page{% endif %}.</p>
+    <p class="muted">Leave the passwords empty for single sign-on users. Adding one ahead of time gives them a role even when none of their groups is mapped to a role. A single sign-on account is tied to the identity it first signs in with (the provider's issuer and <code>sub</code>), so someone who later takes the same user name at the provider cannot use it. Users whose groups map to a role are added at their first sign-in{% if not sso %}, once single sign-on is set up on the <a href="/signin">Sign-in</a> page{% endif %}.</p>
     <button class="primary">Add user</button>
   </form>
 </section>

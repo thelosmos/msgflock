@@ -34,6 +34,39 @@ the old names stop working, except for the old ``mailrise.xyz`` domain. See
   service (with Apprise's reason for failures); per-recipient hit counters on
   the Recipients page. Kept in ``/data/activity.sqlite3`` (7 days or 5,000
   messages by default); ``MSGFLOCK_WEB_MESSAGE_LOG=off`` turns it off
+- Security fixes from a review of the web interface and inputs:
+
+  - Single sign-on accounts are tied to the provider's issuer and ``sub`` at
+    their first sign-in, so someone who later takes the same user name at the
+    provider can't sign in as them; a user renamed at the provider keeps their
+    account. The ``email`` claim is only used as a user name when the provider
+    marks it verified, and an account can no longer switch between OpenID
+    Connect and proxy headers. Admins can unlink an account on the Users page
+  - ``!env_var`` never reads ``MSGFLOCK_WEB_*`` variables (the web
+    interface's admin password, client secret and other settings), so an
+    editor can't send them to a URL of their own. A configuration that uses
+    one no longer loads; the web interface refuses to save it
+  - Signing out ends all of the user's sessions on the server, so a copied
+    session cookie stops working. Everyone signs in once more after the
+    upgrade
+  - Apprise API: the 32 MB body limit also applies to chunked requests and
+    form uploads (413), failed credentials are throttled per client (429),
+    requests without valid credentials are no longer written to the message
+    log, and recipients with control characters are refused
+  - SMTP AUTH: failed logins are throttled per client and passwords are
+    compared in constant time
+  - Web sign-in: failed logins are also limited per user name, and the
+    throttle forgets the oldest addresses first instead of all at once
+  - Message log: subject, sender, recipients and file names are cut to 500
+    characters (50 recipients or files per message)
+  - Recipients: Apprise ``asset:`` keys that point at local files are
+    ignored (only names, theme, language, time zone and formatting keys are
+    kept), and ``include:`` is ignored with a warning, as Apprise never
+    followed it here
+  - The routing tester no longer runs ``import_code``; config backups are
+    created readable by the owner only
+  - Docker: the entrypoint's root part uses system folders only, and the
+    image's entrypoint is an absolute path
 
 The changes below came before the rename, in the thelosmos/mailrise fork.
 

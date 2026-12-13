@@ -84,8 +84,13 @@ class User:
             groups at each sign-in, "manual" when an admin set it.
         disabled: Disabled users cannot sign in.
         email: The email address from single sign-on, if any.
-        changed: When the password, role or status last changed; sessions
-            from before it are signed out.
+        subject: For single sign-on accounts, the identity provider's issuer
+            and the user's `sub` there, recorded at the first sign-in. Later
+            sign-ins must come from the same identity.
+        changed: When the password, role or status last changed.
+        session_gen: A random value that every session of this user carries.
+            Changing it (new password, disabled account, sign-out) ends all
+            the user's sessions.
         created: When the account was created.
         last_login: When the user last signed in.
     """
@@ -96,7 +101,9 @@ class User:
     role_from: str = 'manual'
     disabled: bool = False
     email: str = ''
+    subject: str = ''
     changed: int = 0
+    session_gen: str = field(default='', repr=False)
     created: int = 0
     last_login: int = 0
     hash: str = field(default='', repr=False)
@@ -159,11 +166,20 @@ class UserStore:
             return {}
         data = json.loads(self.path.read_text(encoding='utf-8'))
         users = data.get('users', {}) if isinstance(data, dict) else {}
-        return {
+        loaded = {
             str(name): User.from_json(str(name), value)
             for name, value in users.items()
             if isinstance(value, dict)
         }
+        missing = [u for u in loaded.values() if not u.session_gen]
+        if missing:
+            # Accounts from before session generations; their old sessions
+            # carry none, so they sign in once more.
+            with self._lock:
+                for user in missing:
+                    user.session_gen = _new_gen()
+                self._save(loaded)
+        return loaded
 
     def _save(self, users: dict[str, User]) -> None:
         data = {'version': 1, 'users': {n: u.to_json() for n, u in users.items()}}
@@ -205,7 +221,7 @@ class UserStore:
             now = int(time.time())
             user = User(
                 name=name, role=role, hash=_hasher.hash(password), changed=now,
-                created=now,
+                created=now, session_gen=_new_gen(),
             )
             users[name] = user
             self._save(users)
@@ -223,7 +239,10 @@ class UserStore:
             if name in users:
                 raise ValueError(f'There is already a user named "{name}".')
             now = int(time.time())
-            user = User(name=name, role=role, source=source, changed=now, created=now)
+            user = User(
+                name=name, role=role, source=source, changed=now, created=now,
+                session_gen=_new_gen(),
+            )
             users[name] = user
             self._save(users)
             return user
@@ -263,6 +282,33 @@ class UserStore:
                     'users and sign-in settings.'
                 )
             user.changed = int(time.time())
+            if password is not None or disabled:
+                # A new password or a disabled account ends every session. A
+                # new role applies to open sessions at the next request.
+                user.session_gen = _new_gen()
+            self._save(users)
+            return user
+
+    def end_sessions(self, name: str) -> None:
+        """Sign the user out everywhere: every session they have ends."""
+        with self._lock:
+            users = self._load()
+            if name in users:
+                users[name].session_gen = _new_gen()
+                self._save(users)
+
+    def unlink(self, name: str) -> User:
+        """Forget the single sign-on identity an account is tied to, so the
+        next sign-in with its name ties it again (for example after moving to
+        another identity provider)."""
+        with self._lock:
+            users = self._load()
+            user = users.get(name)
+            if user is None:
+                raise ValueError(f'There is no user named "{name}".')
+            user.subject = ''
+            user.changed = int(time.time())
+            user.session_gen = _new_gen()
             self._save(users)
             return user
 
@@ -314,6 +360,7 @@ class UserStore:
         source: str,
         role: typ.Optional[str],
         email: str = '',
+        subject: str = '',
     ) -> User:
         """Sign in a user that the identity provider or proxy vouched for.
 
@@ -321,12 +368,30 @@ class UserStore:
         matched. A new user needs a role. A known user whose role came from
         groups gets the new role, and is refused when no group matches any
         more; a role an admin set by hand is kept when no group matches.
+
+        `subject` identifies the user at an OpenID Connect provider (issuer
+        and `sub`). An account is found by its subject first, so a changed
+        user name at the provider keeps the same account. An account found
+        by name must sign in the way it was created, and once tied to a
+        subject it only accepts that subject.
+
         Raises PermissionError with a message for the user when refused.
         """
         check_username(name)
         with self._lock:
             users = self._load()
-            user = users.get(name)
+            user = None
+            if subject:
+                user = next(
+                    (
+                        u for u in users.values()
+                        if u.source == source and u.subject
+                        and secrets.compare_digest(u.subject, subject)
+                    ),
+                    None,
+                )
+            if user is None:
+                user = users.get(name)
             now = int(time.time())
             if user is None:
                 if role is None:
@@ -336,7 +401,8 @@ class UserStore:
                     )
                 user = User(
                     name=name, role=role, source=source, role_from='groups',
-                    changed=now, created=now,
+                    subject=subject, changed=now, created=now,
+                    session_gen=_new_gen(),
                 )
                 users[name] = user
                 _logger.info('Created %s user "%s" as %s', source, name, role)
@@ -347,8 +413,29 @@ class UserStore:
                         'sign in through single sign-on. An admin can rename '
                         'or delete it.'
                     )
+                if user.source != source:
+                    raise PermissionError(
+                        f'"{user.name}" signs in with '
+                        f'{SOURCES.get(user.source, user.source).lower()}, '
+                        'not this way. An admin can delete and add it again.'
+                    )
+                if subject:
+                    if user.subject and not secrets.compare_digest(
+                        user.subject, subject
+                    ):
+                        raise PermissionError(
+                            f'"{name}" belongs to another single sign-on '
+                            'account. An admin can unlink it on the Users page '
+                            'if the account moved.'
+                        )
+                    if not user.subject:
+                        user.subject = subject
+                        _logger.info(
+                            'Tied %s user "%s" to its single sign-on identity',
+                            source, user.name,
+                        )
                 if user.disabled:
-                    raise PermissionError(f'The user "{name}" is disabled.')
+                    raise PermissionError(f'The user "{user.name}" is disabled.')
                 if role is not None:
                     if role != user.role or user.role_from != 'groups':
                         user.role = role
@@ -356,9 +443,8 @@ class UserStore:
                         user.changed = now
                 elif user.role_from == 'groups':
                     raise PermissionError(
-                        f'"{name}" is no longer in a MsgFlock group.'
+                        f'"{user.name}" is no longer in a MsgFlock group.'
                     )
-                user.source = source
             if email:
                 user.email = email
             user.last_login = now
@@ -380,6 +466,7 @@ class UserStore:
             user.disabled = False
             user.hash = _hasher.hash(password)
             user.changed = now
+            user.session_gen = _new_gen()
             users[name] = user
             self._save(users)
         self.setup_token_path.unlink(missing_ok=True)
@@ -393,45 +480,11 @@ class UserStore:
         return self.setup_token_path.read_text(encoding='utf-8').strip()
 
 
+def _new_gen() -> str:
+    return secrets.token_urlsafe(12)
+
+
 def check_password(password: str) -> None:
     """Raise ValueError if a new password is too weak."""
     if len(password) < MIN_PASSWORD_LENGTH:
         raise ValueError(f'Use at least {MIN_PASSWORD_LENGTH} characters.')
-
-
-class Throttle:
-    """Limits failed logins per client address."""
-
-    def __init__(
-        self, max_failures: int = 5, window: float = 300.0, lockout: float = 300.0
-    ) -> None:
-        self.max_failures = max_failures
-        self.window = window
-        self.lockout = lockout
-        self._failures: dict[str, list[float]] = {}
-        self._locked: dict[str, float] = {}
-
-    def locked_for(self, client: str) -> float:
-        """Seconds until this client may try again (0 if not locked)."""
-        until = self._locked.get(client, 0.0)
-        remaining = until - time.monotonic()
-        if remaining <= 0:
-            self._locked.pop(client, None)
-            return 0.0
-        return remaining
-
-    def failure(self, client: str) -> None:
-        """Record a failed attempt."""
-        now = time.monotonic()
-        recent = [t for t in self._failures.get(client, []) if now - t < self.window]
-        recent.append(now)
-        self._failures[client] = recent
-        if len(recent) >= self.max_failures:
-            self._locked[client] = now + self.lockout
-            self._failures.pop(client, None)
-        if len(self._failures) > 10000:
-            self._failures.clear()
-
-    def success(self, client: str) -> None:
-        """Forget failures after a good login."""
-        self._failures.pop(client, None)

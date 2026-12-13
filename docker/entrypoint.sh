@@ -41,6 +41,13 @@ if [ "$config_file" = "$DEFAULT_CONFIG" ] && [ ! -e "$DEFAULT_CONFIG" ] \
 fi
 
 if [ "$(id -u)" = "0" ]; then
+    # Run the system tools as root from system folders only. The image's PATH
+    # starts with the msgflock user's ~/.local/bin, which that user can write
+    # to, so it must not decide what root runs. MsgFlock itself gets the
+    # image's PATH back once it runs as that user.
+    app_path="$PATH"
+    PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    export PATH
     if [ -n "${PGID:-}" ] && [ "$PGID" != "$(id -g $APP_USER)" ]; then
         groupmod -o -g "$PGID" $APP_USER
     fi
@@ -78,7 +85,7 @@ if [ "$(id -u)" = "0" ]; then
         esac
     fi
     exec setpriv --reuid="$uid" --regid="$gid" --init-groups \
-        env HOME=/home/$APP_USER msgflock "$@"
+        env HOME=/home/$APP_USER PATH="$app_path" msgflock "$@"
 fi
 
 # Started as a non-root user: say plainly what to fix if /data isn't writable.

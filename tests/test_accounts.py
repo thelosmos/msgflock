@@ -437,3 +437,109 @@ def test_oidc_refusals(oidc: typ.Any) -> None:
     provider.claims = {'preferred_username': 'admin', 'groups': ['mail-admins']}
     res = client.get(f'/auth/oidc/callback?code=good-code&state={state}')
     assert res.status_code == 403 and 'password account' in res.text
+
+
+def _oidc_sign_in(client: TestClient, provider: FakeProvider,
+                  claims: dict[str, typ.Any]) -> typ.Any:
+    state = _start(client, provider)
+    provider.claims = claims
+    return client.get(f'/auth/oidc/callback?code=good-code&state={state}')
+
+
+def test_oidc_account_is_tied_to_its_subject(oidc: typ.Any, tmp_path: Path) -> None:
+    """Another provider user who takes the same user name cannot sign in as
+    the account; the same user under a new name keeps their account."""
+    client, provider = oidc
+    res = _oidc_sign_in(client, provider, {
+        'preferred_username': 'carol', 'groups': ['mail-admins'], 'sub': 'u-1'})
+    assert res.status_code == 200
+    user = UserStore(tmp_path / 'data').get('carol')
+    assert user is not None and user.subject == f'{ISSUER} u-1'
+    client.cookies.clear()
+
+    res = _oidc_sign_in(client, provider, {
+        'preferred_username': 'carol', 'groups': ['mail-admins'], 'sub': 'u-2'})
+    assert res.status_code == 403 and 'another single sign-on' in res.text
+    assert client.get('/', follow_redirects=False).status_code == 303
+
+    # Renamed at the provider: still the same account.
+    res = _oidc_sign_in(client, provider, {
+        'preferred_username': 'caroline', 'groups': ['mail-admins'], 'sub': 'u-1'})
+    assert res.status_code == 200
+    assert client.get('/users').status_code == 200
+    store = UserStore(tmp_path / 'data')
+    assert store.get('caroline') is None
+
+    # An admin can unlink the account, and the next sign-in ties it again.
+    store.unlink('carol')
+    assert store.get('carol').subject == ''  # type: ignore[union-attr]
+
+
+def test_oidc_unverified_email_is_not_a_user_name(oidc: typ.Any) -> None:
+    """The email fallback needs email_verified."""
+    client, provider = oidc
+    res = _oidc_sign_in(client, provider, {
+        'email': 'admin@example.com', 'groups': ['mail-admins'], 'sub': 'u-3'})
+    assert res.status_code == 400 and 'not verified' in res.text
+    res = _oidc_sign_in(client, provider, {
+        'email': 'eve@example.com', 'email_verified': True,
+        'groups': ['mail-admins'], 'sub': 'u-3'})
+    assert res.status_code == 200
+
+
+def test_sso_account_cannot_switch_source(tmp_path: Path) -> None:
+    """A proxy header account cannot be claimed through OpenID Connect, and
+    the other way round."""
+    store = UserStore(tmp_path)
+    store.add_external('hank', 'admin', 'header')
+    with pytest.raises(PermissionError, match='proxy header'):
+        store.external_login('hank', 'oidc', None, subject='https://idp x')
+    store.add_external('olga', 'admin', 'oidc')
+    with pytest.raises(PermissionError, match='single sign-on'):
+        store.external_login('olga', 'header', None)
+    user = store.external_login('olga', 'oidc', None, subject='https://idp o')
+    assert user.role == 'admin' and user.subject == 'https://idp o'
+
+
+def test_sign_out_ends_copied_sessions(tmp_path: Path) -> None:
+    """A copy of the session cookie stops working once the user signs out,
+    and a password change ends sessions started the same second."""
+    app = _app(tmp_path)
+    with TestClient(app) as client, TestClient(app) as thief:
+        _login(client)
+        thief.cookies.update(client.cookies)
+        assert thief.get('/', follow_redirects=False).status_code == 200
+        csrf = _csrf(client.get('/').text)
+        client.post('/logout', data={'csrf': csrf})
+        assert thief.get('/', follow_redirects=False).status_code == 303
+
+        csrf = _login(client)
+        thief.cookies.clear()
+        _login(thief)
+        res = client.post('/account', data={
+            'csrf': csrf, 'current': PASSWORD, 'password': OTHER, 'confirm': OTHER})
+        assert res.status_code == 200
+        assert client.get('/', follow_redirects=False).status_code == 200
+        assert thief.get('/', follow_redirects=False).status_code == 303
+
+
+def test_login_throttle_counts_per_account(tmp_path: Path) -> None:
+    """Failed logins for one user name lock it briefly, whatever the address."""
+    app = _app(tmp_path, forwarded_allow_ips='*')
+    with TestClient(app) as client:
+        for i in range(10):
+            page = client.get('/login')
+            client.post('/login', data={
+                'csrf': _csrf(page.text), 'username': 'admin',
+                'password': f'wrong {i}'},
+                headers={'X-Forwarded-For': f'10.0.0.{i}'})
+        page = client.get('/login')
+        res = client.post('/login', data={
+            'csrf': _csrf(page.text), 'username': 'admin', 'password': PASSWORD},
+            headers={'X-Forwarded-For': '10.0.1.1'})
+        assert res.status_code == 429
+        # Another account from that address is not affected.
+        res = client.post('/login', data={
+            'csrf': _csrf(page.text), 'username': 'other', 'password': PASSWORD},
+            headers={'X-Forwarded-For': '10.0.1.1'})
+        assert res.status_code == 401
