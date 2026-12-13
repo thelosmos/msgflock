@@ -49,10 +49,11 @@
       <label>Keep at most (messages) <input type="number" name="max_messages" min="100" max="1000000" value="{{ log_settings.max_messages }}" required></label>
     </div>
     <label class="option"><input type="checkbox" name="store_preview" value="1" {% if log_settings.store_preview %}checked{% endif %}> Keep the first {{ 200 }} characters of each message body (shown to editors and admins only)</label>
-    <div class="actions"><button class="primary">Save</button></div>
+    <div class="actions"><button class="primary">Save log settings</button></div>
   </form>
-  <form method="post" action="/messages/clear" data-confirm="Delete every message in the log? Recipient counters are kept." class="actions">
+  <form method="post" action="/messages/clear" data-confirm="Delete every message in the log? Recipient counters are kept." class="danger-zone">
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p class="muted">Deletes every message in the log. Recipient counters are kept.</p>
     <button class="danger">Clear the log</button>
   </form>
 </section>
