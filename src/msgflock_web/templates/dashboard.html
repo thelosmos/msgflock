@@ -6,46 +6,64 @@
 <div class="flash warn">There is no configuration file at <code>{{ config_path }}</code> yet. Add a recipient to create it; the SMTP server starts as soon as the configuration is valid.</div>
 {% endif %}
 {% include "_result.html" %}
-<div class="grid">
-  <section class="card">
-    <h2>Recipients</h2>
-    <p class="big">{{ recipients|length }}</p>
-    <ul class="plain">{% for r in recipients[:8] %}<li><a href="/recipients/edit?key={{ r.key|urlencode }}">{{ r.address }}</a> <span class="muted">{{ r.urls|length }} URL{{ '' if r.urls|length == 1 else 's' }}</span></li>{% endfor %}</ul>
-    {% if can_edit %}<a class="button" href="/recipients/new">Add a recipient</a>{% endif %}
-  </section>
+<div class="overview">
+  <div>
   {% if last_day is not none %}
+  {% set good = last_day.get('delivered', 0) %}
+  {% set bad = last_day.get('failed', 0) + last_day.get('partial', 0) %}
+  {% set lost = last_day.get('no_route', 0) + last_day.get('rejected', 0) %}
   <section class="card">
-    <h2>Messages, last 24 hours</h2>
-    <p class="big">{{ last_day.total }}</p>
-    <dl>
-      <dt>Delivered</dt><dd>{{ last_day.get('delivered', 0) }}</dd>
-      <dt>Failed</dt><dd>{% set bad = last_day.get('failed', 0) + last_day.get('partial', 0) %}{% if bad %}<a href="/messages?status=problems">{{ bad }}</a>{% else %}0{% endif %}</dd>
-      <dt>No recipient</dt><dd>{% set lost = last_day.get('no_route', 0) + last_day.get('rejected', 0) %}{% if lost %}<a href="/messages?status=no_route">{{ lost }}</a>{% else %}0{% endif %}</dd>
-    </dl>
-    <a class="button" href="/messages">Open the message log</a>
+    <div class="heading"><h2>Last 24 hours</h2><a href="/messages">Open the message log</a></div>
+    {% if last_day.total %}
+    <p class="big">{{ last_day.total }} <span class="muted">message{{ '' if last_day.total == 1 else 's' }}</span></p>
+    {# Widths are SVG attributes because the CSP forbids inline styles. #}
+    <svg class="outcomes" viewBox="0 0 1000 10" preserveAspectRatio="none" role="img" aria-label="{{ good }} delivered, {{ bad }} failed, {{ lost }} with no recipient">
+      {% set w_good = (1000 * good / last_day.total)|round(1) %}{% set w_bad = (1000 * bad / last_day.total)|round(1) %}{% set w_lost = (1000 * lost / last_day.total)|round(1) %}
+      <rect class="ok" x="0" y="0" width="{{ w_good }}" height="10"></rect>
+      <rect class="bad" x="{{ w_good }}" y="0" width="{{ w_bad }}" height="10"></rect>
+      <rect class="warn" x="{{ w_good + w_bad }}" y="0" width="{{ w_lost }}" height="10"></rect>
+    </svg>
+    <ul class="legend">
+      <li><span class="dot ok"></span><strong>{{ good }}</strong> delivered</li>
+      <li><span class="dot bad"></span>{% if bad %}<a href="/messages?status=problems"><strong>{{ bad }}</strong> failed</a>{% else %}<strong>0</strong> failed{% endif %}</li>
+      <li><span class="dot warn"></span>{% if lost %}<a href="/messages?status=no_route"><strong>{{ lost }}</strong> with no recipient</a>{% else %}<strong>0</strong> with no recipient{% endif %}</li>
+    </ul>
+    {% else %}
+    <p class="muted">Nothing arrived in the last 24 hours. Send a test email below to check the whole path.</p>
+    {% endif %}
   </section>
   {% endif %}
   <section class="card">
-    <h2>Inputs</h2>
+    <div class="heading"><h2>Recipients</h2>{% if can_edit %}<a class="button" href="/recipients/new">Add a recipient</a>{% endif %}</div>
+    {% if recipients %}
+    <ul class="plain recipient-list">{% for r in recipients[:8] %}<li><a href="/recipients/edit?key={{ r.key|urlencode }}">{{ r.address }}</a> <span class="muted">{{ r.urls|length }} service{{ '' if r.urls|length == 1 else 's' }}</span></li>{% endfor %}</ul>
+    {% if recipients|length > 8 %}<a href="/recipients">All {{ recipients|length }} recipients</a>{% endif %}
+    {% else %}
+    <p class="muted">No recipients yet. A recipient is an email address that turns mail into notifications.</p>
+    {% endif %}
+  </section>
+  </div>
+  <div>
+  <section class="card">
+    <div class="heading"><h2>Inputs</h2><a href="/server">Settings</a></div>
     <dl>
-      <dt>SMTP</dt><dd>{% if server.smtp_enabled %}{{ server.listen_host or 'all addresses' }}:{{ server.listen_port or 8025 }}{% else %}Off{% endif %}</dd>
-      <dt>Apprise API</dt><dd>{% if server.http_enabled %}{{ 'https' if server.http_certfile else 'http' }}://{{ server.http_host or 'all addresses' }}:{{ server.http_port or 8000 }}{% else %}Off{% endif %}</dd>
+      <dt>SMTP</dt><dd>{% if server.smtp_enabled %}Port {{ server.listen_port or 8025 }}{% if server.listen_host %} on {{ server.listen_host }}{% endif %}{% else %}Off{% endif %}</dd>
+      <dt>Apprise API</dt><dd>{% if server.http_enabled %}{{ 'HTTPS' if server.http_certfile else 'HTTP' }}, port {{ server.http_port or 8000 }}{% if server.http_host %} on {{ server.http_host }}{% endif %}{% else %}Off{% endif %}</dd>
       <dt>TLS</dt><dd>{{ tls_modes.get(server.tls_mode, server.tls_mode) }}</dd>
-      <dt>SMTP auth</dt><dd>{{ (logins|length ~ ' login' ~ ('' if logins|length == 1 else 's')) if logins else 'Off (anyone who can reach the port can send)' }}</dd>
+      <dt>SMTP logins</dt><dd>{{ (logins|length ~ ' login' ~ ('' if logins|length == 1 else 's')) if logins else 'None, anyone who can reach the port can send' }}</dd>
       <dt>Custom code</dt><dd>{{ server.import_code or 'None' }}</dd>
     </dl>
-    <a class="button" href="/server">Input settings</a>
   </section>
   <section class="card">
-    <h2>Config file</h2>
+    <div class="heading"><h2>Config file</h2>{% if can_edit %}<a href="/download">Download</a>{% endif %}</div>
     <dl>
       <dt>Path</dt><dd><code>{{ config_path }}</code></dd>
       <dt>Last changed</dt><dd>{{ mtime.strftime('%Y-%m-%d %H:%M UTC') if mtime else 'never' }}</dd>
       <dt>Backups</dt><dd>{{ backups }}</dd>
       <dt>Apprise</dt><dd>{{ apprise_version }}</dd>
     </dl>
-    {% if can_edit %}<a class="button" href="/download">Download YAML</a>{% endif %}
   </section>
+  </div>
 </div>
 {% if can_edit %}
 <section class="card">

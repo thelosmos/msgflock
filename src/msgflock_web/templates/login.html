@@ -1,8 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Sign in{% endblock %}
 {% block content %}
-<section class="card narrow">
-  <h1>Sign in</h1>
+<div class="sign-in">
+<img class="mark" src="/static/msgflock-icon.svg" alt="" width="56" height="56">
+<h1>Sign in to MsgFlock</h1>
+<section class="card">
   {% if error %}<div class="flash error" role="alert">{{ error }}</div>{% endif %}
   {% if oidc_enabled %}
   <a class="button primary sso-button" href="/auth/oidc/login">Sign in with {{ oidc_name }}</a>
@@ -21,4 +23,5 @@
   {% endif %}
   {% if no_users %}<p class="muted">No accounts yet. <a href="/setup">Create the first admin with the setup token</a>.</p>{% endif %}
 </section>
+</div>
 {% endblock %}

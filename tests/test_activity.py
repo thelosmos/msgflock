@@ -269,7 +269,7 @@ def test_web_pages(tmp_path: Path, log: activity.ActivityLog,
         recipients = admin.get('/recipients')
         assert '1 message' in recipients.text
         assert 'Address fits no recipient' in recipients.text
-        assert 'Messages, last 24 hours' in admin.get('/').text
+        assert 'Last 24 hours' in admin.get('/').text
 
         res = admin.post('/messages/settings', data={
             'csrf': csrf, 'retention_days': '3', 'max_messages': '1000'})
