@@ -1,6 +1,4 @@
-"""
-Tests for the SMTP server functionality.
-"""
+"""Tests for the SMTP server functionality."""
 
 from email.message import EmailMessage
 from pathlib import Path
@@ -35,7 +33,7 @@ def test_parsemessage() -> None:
 def test_multipart() -> None:
     """Tests for email message parsing with multipart components."""
     img_name = 'bridge.jpg'
-    with open(Path(__file__).parent/img_name, 'rb') as file:
+    with open(Path(__file__).parent / img_name, 'rb') as file:
         img_data = file.read()
     msg = EmailMessage()
     msg.add_related('Hello, World!')
@@ -61,7 +59,7 @@ def test_multipart() -> None:
 def test_parseattachments() -> None:
     """Tests for email message parsing with attachments."""
     img_name = 'bridge.jpg'
-    with open(Path(__file__).parent/img_name, 'rb') as file:
+    with open(Path(__file__).parent / img_name, 'rb') as file:
         img_data = file.read()
 
     msg = EmailMessage()
@@ -69,10 +67,7 @@ def test_parseattachments() -> None:
     msg['From'] = 'sender@example.com'
     msg['Subject'] = 'Now With Images'
     msg.add_attachment(
-        img_data,
-        maintype='image',
-        subtype='jpeg',
-        filename=img_name
+        img_data, maintype='image', subtype='jpeg', filename=img_name
     )
     notification = _parsemessage(msg, Envelope())
     assert notification.subject == 'Now With Images'
@@ -88,16 +83,10 @@ def test_parseattachments() -> None:
     msg['From'] = 'sender@example.com'
     msg['Subject'] = 'Now With Images'
     msg.add_attachment(
-        img_data,
-        maintype='image',
-        subtype='jpeg',
-        filename=f'1_{img_name}'
+        img_data, maintype='image', subtype='jpeg', filename=f'1_{img_name}'
     )
     msg.add_attachment(
-        img_data,
-        maintype='image',
-        subtype='jpeg',
-        filename=f'2_{img_name}'
+        img_data, maintype='image', subtype='jpeg', filename=f'2_{img_name}'
     )
     notification = _parsemessage(msg, Envelope())
     assert notification.subject == 'Now With Images'

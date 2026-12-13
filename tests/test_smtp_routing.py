@@ -1,6 +1,4 @@
-"""
-Tests that SMTP logins reach the router, so recipients can match on them.
-"""
+"""Tests that SMTP logins reach the router for `match.login`."""
 
 import logging
 import smtplib
@@ -40,7 +38,7 @@ def _free_port() -> int:
 
 
 def test_smtp_login_routing(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The SMTP login used to send an email is matched by match.login."""
+    """The SMTP login used to send an email matches match.login."""
     sent: list[AppriseNotification] = []
 
     async def fake_notify(_config: typ.Any, data: AppriseNotification) -> None:
@@ -66,7 +64,9 @@ def test_smtp_login_routing(monkeypatch: pytest.MonkeyPatch) -> None:
             with smtplib.SMTP('127.0.0.1', port) as client:
                 client.login(user, password)
                 client.sendmail(
-                    'a@b.c', ['alerts@msgflock.local'], 'Subject: hi\r\n\r\nbody'
+                    'a@b.c',
+                    ['alerts@msgflock.local'],
+                    'Subject: hi\r\n\r\nbody',
                 )
             assert f'json://{expected}' in sent.pop().config
     finally:

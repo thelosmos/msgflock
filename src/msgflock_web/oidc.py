@@ -2,7 +2,8 @@
 OpenID Connect sign-in (authorization code flow with PKCE).
 
 Works with any provider that publishes discovery metadata, such as
-Authentik, Authelia, Keycloak, Pocket ID, Zitadel, Google or Microsoft Entra.
+Authentik, Authelia, Keycloak, Pocket ID, Zitadel, Google or Microsoft
+Entra.
 """
 
 from __future__ import annotations
@@ -22,8 +23,16 @@ from joserfc.jwk import KeySet
 DISCOVERY_PATH = '/.well-known/openid-configuration'
 CACHE_SECONDS = 3600.0
 SIGNING_ALGORITHMS = (
-    'RS256', 'RS384', 'RS512', 'PS256', 'PS384', 'PS512',
-    'ES256', 'ES384', 'ES512', 'EdDSA',
+    'RS256',
+    'RS384',
+    'RS512',
+    'PS256',
+    'PS384',
+    'PS512',
+    'ES256',
+    'ES384',
+    'ES512',
+    'EdDSA',
 )
 
 
@@ -32,7 +41,7 @@ class OidcError(Exception):
 
 
 def pkce_pair() -> tuple[str, str]:
-    """A PKCE code verifier and its S256 challenge."""
+    """Return a new PKCE code verifier and its S256 challenge."""
     verifier = secrets.token_urlsafe(48)
     digest = hashlib.sha256(verifier.encode('ascii')).digest()
     challenge = base64.urlsafe_b64encode(digest).rstrip(b'=').decode('ascii')
@@ -40,8 +49,10 @@ def pkce_pair() -> tuple[str, str]:
 
 
 def discovery_url(issuer: str) -> str:
-    """The discovery document URL for an issuer (or the URL itself if it
-    already is one)."""
+    """Return the discovery document URL for an issuer.
+
+    If the issuer already is that URL, it is returned as is.
+    """
     issuer = issuer.strip()
     if issuer.endswith(DISCOVERY_PATH):
         return issuer
@@ -49,12 +60,15 @@ def discovery_url(issuer: str) -> str:
 
 
 class OidcClient:
-    """Talks to one OpenID Connect provider. Discovery metadata and signing
-    keys are cached for an hour."""
+    """Talks to one OpenID Connect provider.
+
+    Discovery metadata and signing keys are cached for an hour.
+    """
 
     def __init__(
         self, transport: typ.Optional[httpx.AsyncBaseTransport] = None
     ) -> None:
+        """Create a client; tests pass a mock HTTP `transport`."""
         self.transport = transport
         self._meta: dict[str, tuple[float, dict[str, typ.Any]]] = {}
         self._keys: dict[str, tuple[float, KeySet]] = {}
@@ -65,11 +79,19 @@ class OidcClient:
         )
 
     async def _get_json(self, url: str) -> dict[str, typ.Any]:
+        """GET a JSON object from the provider.
+
+        Raises OidcError if the request fails or the answer is not one.
+        """
         try:
             async with self._http() as client:
-                res = await client.get(url, headers={'Accept': 'application/json'})
+                res = await client.get(
+                    url, headers={'Accept': 'application/json'}
+                )
         except httpx.HTTPError as exc:
-            raise OidcError(f'Could not reach the identity provider ({exc}).') from exc
+            raise OidcError(
+                f'Could not reach the identity provider ({exc}).'
+            ) from exc
         if res.status_code != 200:
             raise OidcError(
                 f'The identity provider answered {res.status_code} for {url}.'
@@ -77,24 +99,32 @@ class OidcClient:
         try:
             data = res.json()
         except ValueError as exc:
-            raise OidcError(f'The identity provider sent no JSON at {url}.') from exc
+            raise OidcError(
+                f'The identity provider sent no JSON at {url}.'
+            ) from exc
         if not isinstance(data, dict):
             raise OidcError(f'Unexpected answer from {url}.')
         return data
 
     async def metadata(self, issuer: str) -> dict[str, typ.Any]:
-        """The provider's discovery metadata."""
+        """Return the provider's discovery metadata."""
         cached = self._meta.get(issuer)
         if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
             return cached[1]
         meta = await self._get_json(discovery_url(issuer))
-        for key in ('issuer', 'authorization_endpoint', 'token_endpoint', 'jwks_uri'):
+        for key in (
+            'issuer',
+            'authorization_endpoint',
+            'token_endpoint',
+            'jwks_uri',
+        ):
             if not meta.get(key):
                 raise OidcError(f'The provider metadata has no "{key}".')
         self._meta[issuer] = (time.monotonic(), meta)
         return meta
 
     async def _key_set(self, jwks_uri: str, refresh: bool = False) -> KeySet:
+        """Return the signing keys (cached unless `refresh`)."""
         cached = self._keys.get(jwks_uri)
         if (
             not refresh
@@ -107,7 +137,9 @@ class OidcClient:
                 typ.cast(typ.Any, await self._get_json(jwks_uri))
             )
         except (JoseError, ValueError, TypeError) as exc:
-            raise OidcError('The provider signing keys could not be read.') from exc
+            raise OidcError(
+                'The provider signing keys could not be read.'
+            ) from exc
         self._keys[jwks_uri] = (time.monotonic(), keys)
         return keys
 
@@ -125,7 +157,9 @@ class OidcClient:
             'response_type': 'code',
             'client_id': values['oidc_client_id'],
             'redirect_uri': redirect_uri,
-            'scope': ' '.join(str(values['oidc_scopes']).replace(',', ' ').split()),
+            'scope': ' '.join(
+                str(values['oidc_scopes']).replace(',', ' ').split()
+            ),
             'state': state,
             'nonce': nonce,
             'code_challenge': challenge,
@@ -143,9 +177,11 @@ class OidcClient:
         verifier: str,
         nonce: str,
     ) -> dict[str, typ.Any]:
-        """Exchange the authorization code, check the ID token, and return
-        its claims, completed from the userinfo endpoint when the user name
-        or groups claim is missing."""
+        """Exchange the authorization code and return the user's claims.
+
+        The ID token is checked first. Its claims are completed from the
+        userinfo endpoint when the user name or groups claim is missing.
+        """
         issuer = str(values['oidc_issuer'])
         meta = await self.metadata(issuer)
         client_id = str(values['oidc_client_id'])
@@ -176,17 +212,22 @@ class OidcClient:
                     headers={'Accept': 'application/json'},
                 )
         except httpx.HTTPError as exc:
-            raise OidcError(f'Could not reach the identity provider ({exc}).') from exc
+            raise OidcError(
+                f'Could not reach the identity provider ({exc}).'
+            ) from exc
         try:
             tokens = res.json()
         except ValueError:
             tokens = {}
         if res.status_code != 200 or not isinstance(tokens, dict):
-            detail = tokens.get('error_description') or tokens.get('error') or ''
+            detail = (
+                tokens.get('error_description') or tokens.get('error') or ''
+            )
             raise OidcError(
-                f'The identity provider refused the sign-in ({res.status_code}'
-                f'{": " + str(detail) if detail else ""}). Check the client ID, '
-                'secret and redirect URL.'
+                'The identity provider refused the sign-in '
+                f'({res.status_code}'
+                f'{": " + str(detail) if detail else ""}). Check the client '
+                'ID, secret and redirect URL.'
             )
         id_token = tokens.get('id_token')
         if not isinstance(id_token, str):
@@ -199,7 +240,11 @@ class OidcClient:
         missing = username_claim not in claims or (
             groups_claim and groups_claim not in claims
         )
-        if missing and meta.get('userinfo_endpoint') and isinstance(access, str):
+        if (
+            missing
+            and meta.get('userinfo_endpoint')
+            and isinstance(access, str)
+        ):
             info = await self._userinfo(str(meta['userinfo_endpoint']), access)
             if info.get('sub') == claims.get('sub'):
                 for key, value in info.items():
@@ -207,10 +252,23 @@ class OidcClient:
         return claims
 
     async def _verify(
-        self, meta: dict[str, typ.Any], id_token: str, client_id: str, nonce: str
+        self,
+        meta: dict[str, typ.Any],
+        id_token: str,
+        client_id: str,
+        nonce: str,
     ) -> dict[str, typ.Any]:
-        supported = meta.get('id_token_signing_alg_values_supported') or ['RS256']
-        algorithms = [a for a in supported if a in SIGNING_ALGORITHMS] or ['RS256']
+        """Check the ID token's signature and claims; return the claims.
+
+        Raises OidcError if the token is not valid for this client and
+        sign-in (issuer, audience, expiry and nonce are checked).
+        """
+        supported = meta.get('id_token_signing_alg_values_supported') or [
+            'RS256'
+        ]
+        algorithms = [a for a in supported if a in SIGNING_ALGORITHMS] or [
+            'RS256'
+        ]
         jwks_uri = str(meta['jwks_uri'])
         try:
             keys = await self._key_set(jwks_uri)
@@ -233,11 +291,18 @@ class OidcClient:
             raise OidcError(f'The ID token is not valid ({exc}).') from exc
         claims = dict(token.claims)
         aud = claims.get('aud')
-        if isinstance(aud, list) and len(aud) > 1 and claims.get('azp') != client_id:
+        if (
+            isinstance(aud, list)
+            and len(aud) > 1
+            and claims.get('azp') != client_id
+        ):
             raise OidcError('The ID token was issued to another client.')
         return claims
 
-    async def _userinfo(self, url: str, access_token: str) -> dict[str, typ.Any]:
+    async def _userinfo(
+        self, url: str, access_token: str
+    ) -> dict[str, typ.Any]:
+        """Return the userinfo claims, or {} if they cannot be read."""
         try:
             async with self._http() as client:
                 res = await client.get(
@@ -254,8 +319,11 @@ class OidcClient:
 
 
 def claim_groups(claims: dict[str, typ.Any], name: str) -> list[str]:
-    """The groups in a claim, which may be a list or a comma-separated string.
-    A dotted name such as realm_access.roles looks inside nested claims."""
+    """Return the groups in a claim.
+
+    The claim may be a list or a comma-separated string. A dotted name
+    such as realm_access.roles looks inside nested claims.
+    """
     value: typ.Any = claims
     for part in name.split('.') if name else []:
         value = value.get(part) if isinstance(value, dict) else None
@@ -267,8 +335,10 @@ def claim_groups(claims: dict[str, typ.Any], name: str) -> list[str]:
 
 
 def email_verified(claims: dict[str, typ.Any]) -> bool:
-    """True if the provider says the user's email address is verified. Some
-    providers send the claim as the string "true"."""
+    """Return True if the provider says the user's email is verified.
+
+    Some providers send the claim as the string "true".
+    """
     value = claims.get('email_verified')
     if isinstance(value, str):
         return value.strip().lower() == 'true'
@@ -276,17 +346,22 @@ def email_verified(claims: dict[str, typ.Any]) -> bool:
 
 
 def oidc_subject(claims: dict[str, typ.Any]) -> str:
-    """The user's stable identity: the issuer and the `sub` claim, which
-    the provider never reuses for another user (unlike a user name or an
-    email address)."""
+    """Return the user's stable identity: the issuer and `sub` claim.
+
+    The provider never reuses `sub` for another user, unlike a user name
+    or an email address.
+    """
     return f'{claims.get("iss", "")} {claims.get("sub", "")}'
 
 
 def oidc_username(claims: dict[str, typ.Any], claim: str) -> str:
-    """The MsgFlock user name for a sign-in: the configured claim, or the
-    email address when that claim is missing. An email address is only used
-    when the provider has verified it, because users can often type any
-    address into their profile."""
+    """Return the MsgFlock user name for a sign-in.
+
+    It is the configured claim, or the email address when that claim is
+    missing. An email address is only used when the provider has
+    verified it, because users can often type any address into their
+    profile.
+    """
     for name in (claim, 'email') if claim != 'email' else ('email',):
         value = claims.get(name)
         if not isinstance(value, (str, int)) or not str(value).strip():
@@ -295,7 +370,8 @@ def oidc_username(claims: dict[str, typ.Any], claim: str) -> str:
             raise OidcError(
                 'The identity provider sent an email address that it has not '
                 'verified, so it cannot be used as the user name. Verify it '
-                f'there, or set the user name claim to one that is (now "{claim}").'
+                'there, or set the user name claim to one that is (now '
+                f'"{claim}").'
             )
         return str(value).strip()
     raise OidcError(f'The identity provider sent no "{claim}" claim.')

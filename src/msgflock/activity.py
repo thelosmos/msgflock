@@ -1,15 +1,17 @@
-"""
-A diagnostic log of the messages MsgFlock receives and what became of them,
-and a counter of how often each recipient (routing rule) is used.
+"""Record what happens to the messages MsgFlock receives.
 
-Everything is kept in one SQLite file, by default ``activity.sqlite3`` in the
-web interface's data folder. The log is pruned by age and by size; the
-counters stay until they are reset.
+This module keeps a diagnostic log of each message and what became of
+it, and a counter of how often each recipient (routing rule) is used.
 
-The SMTP handler and the HTTP API open a `Trace` for each message and make it
-current with `tracing`. The router and the Apprise delivery code add to the
-current trace through `note_route` and `current`, so third-party routers need
-no changes. When no log is configured, nothing is recorded.
+Everything is kept in one SQLite file, by default ``activity.sqlite3``
+in the web interface's data folder. The log is pruned by age and by
+size; the counters stay until they are reset.
+
+The SMTP handler and the HTTP API open a `Trace` for each message and
+make it current with `tracing`. The router and the Apprise delivery code
+add to the current trace through `note_route` and `current`, so
+third-party routers need no changes. When no log is configured, nothing
+is recorded.
 """
 
 from __future__ import annotations
@@ -39,8 +41,11 @@ SPECIAL_COUNTERS = (UNKNOWN, NO_MATCH, INVALID)
 DEFAULTS = {'retention_days': 7, 'max_messages': 5000, 'store_preview': 1}
 PREVIEW_CHARS = 200
 FIELD_CHARS = 500
-"""Longest subject, sender, recipient or file name kept in the log. They come
-from whoever sends the message, so they are cut to keep rows small."""
+"""Longest subject, sender, recipient or file name kept in the log.
+
+They come from whoever sends the message, so they are cut to keep rows
+small.
+"""
 MAX_LISTED = 50
 """Most recipients or attachments kept per message."""
 _ERROR_CHARS = 500
@@ -60,30 +65,33 @@ _TAG = re.compile(r'<[^>]*>')
 
 
 def mask_urls(text: str) -> str:
-    """Hide everything after the scheme of URLs in a text: Apprise URLs carry
-    tokens and passwords."""
+    """Hide everything after the scheme of the URLs in a text.
+
+    Apprise URLs carry tokens and passwords.
+    """
     return _URL.sub(lambda m: f'{m.group(1)}://…', text)
 
 
 def clip(text: typ.Optional[str], limit: int = FIELD_CHARS) -> str:
-    """Cut a text field that the sender controls to `limit` characters."""
+    """Cut a sender-controlled text field to `limit` characters."""
     text = text or ''
-    return text if len(text) <= limit else text[:limit - 1] + '…'
+    return text if len(text) <= limit else text[: limit - 1] + '…'
 
 
 def preview(body: str, html: bool = False) -> str:
-    """A short, one-line extract of a message body."""
+    """Return a short, one-line extract of a message body."""
     if html:
         body = _TAG.sub(' ', body)
     text = ' '.join(body.split())
     if len(text) > PREVIEW_CHARS:
-        text = text[:PREVIEW_CHARS - 1] + '…'
+        text = text[: PREVIEW_CHARS - 1] + '…'
     return text
 
 
 @dataclass
 class Delivery:
     """One attempt to notify one service."""
+
     rule: typ.Optional[str]
     service: str
     target: str
@@ -95,6 +103,7 @@ class Delivery:
 @dataclass
 class Trace:  # pylint: disable=too-many-instance-attributes
     """What happened to one incoming message."""
+
     input: str
     client: str = ''
     login: typ.Optional[str] = None
@@ -106,13 +115,19 @@ class Trace:  # pylint: disable=too-many-instance-attributes
     body: str = ''
     html: bool = False
     started: float = field(default_factory=time.time)
-    routes: list[tuple[str, typ.Optional[str], str]] = field(default_factory=list)
+    routes: list[tuple[str, typ.Optional[str], str]] = field(
+        default_factory=list
+    )
     deliveries: list[Delivery] = field(default_factory=list)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
-    def route(self, address: str, rule: typ.Optional[str], outcome: str) -> None:
-        """Note which recipient an address went to. `outcome` is 'matched',
-        'unknown', 'no_match' or 'invalid'."""
+    def route(
+        self, address: str, rule: typ.Optional[str], outcome: str
+    ) -> None:
+        """Note which recipient an address went to.
+
+        `outcome` is 'matched', 'unknown', 'no_match' or 'invalid'.
+        """
         with self._lock:
             self.routes.append((address, rule, outcome))
 
@@ -122,7 +137,7 @@ class Trace:  # pylint: disable=too-many-instance-attributes
             self.deliveries.append(delivery)
 
     def status(self) -> str:
-        """The overall outcome, one of `STATUSES`."""
+        """Return the overall outcome, one of `STATUSES`."""
         if not any(outcome == 'matched' for _, _, outcome in self.routes):
             return 'no_route'
         if not self.deliveries:
@@ -134,12 +149,13 @@ class Trace:  # pylint: disable=too-many-instance-attributes
 
 
 _current: contextvars.ContextVar[typ.Optional[Trace]] = contextvars.ContextVar(
-    'msgflock_trace', default=None)
+    'msgflock_trace', default=None
+)
 _active: typ.Optional['ActivityLog'] = None
 
 
 def current() -> typ.Optional[Trace]:
-    """The trace of the message being handled, if it is being recorded."""
+    """Return the trace of the message being handled, if recorded."""
     return _current.get()
 
 
@@ -151,20 +167,22 @@ def note_route(address: str, rule: typ.Optional[str], outcome: str) -> None:
 
 
 def configure(log: typ.Optional['ActivityLog']) -> None:
-    """Make `log` the one incoming messages are recorded in (None: stop)."""
+    """Record incoming messages in `log` (None: stop recording)."""
     global _active  # pylint: disable=global-statement
     _active = log
 
 
 def active() -> typ.Optional['ActivityLog']:
-    """The log messages are recorded in, if any."""
+    """Return the log messages are recorded in, if any."""
     return _active
 
 
 @contextlib.contextmanager
 def tracing(trace: Trace) -> typ.Iterator[typ.Optional[Trace]]:
-    """Make a trace current while a message is handled. Yields None (and
-    records nothing) when no log is configured."""
+    """Make a trace current while a message is handled.
+
+    Yields None (and records nothing) when no log is configured.
+    """
     if _active is None:
         yield None
         return
@@ -175,8 +193,9 @@ def tracing(trace: Trace) -> typ.Iterator[typ.Optional[Trace]]:
         _current.reset(token)
 
 
-def finish(trace: typ.Optional[Trace], response: str,
-           status: typ.Optional[str] = None) -> None:
+def finish(
+    trace: typ.Optional[Trace], response: str, status: typ.Optional[str] = None
+) -> None:
     """Store a finished trace with the reply the sender got."""
     log = _active
     if trace is None or log is None:
@@ -188,8 +207,11 @@ def finish(trace: typ.Optional[Trace], response: str,
 
 
 class _CaptureHandler(logging.Handler):
-    """Collects Apprise's warnings and errors for the delivery that is being
-    made in the current context."""
+    """Collect Apprise's warnings and errors for the current delivery.
+
+    The delivery is the one being made in the current context (see
+    `capture_errors`).
+    """
 
     def emit(self, record: logging.LogRecord) -> None:
         sink = _capture.get()
@@ -200,8 +222,9 @@ class _CaptureHandler(logging.Handler):
                 pass
 
 
-_capture: contextvars.ContextVar[typ.Optional[list[str]]] = contextvars.ContextVar(
-    'msgflock_capture', default=None)
+_capture: contextvars.ContextVar[typ.Optional[list[str]]] = (
+    contextvars.ContextVar('msgflock_capture', default=None)
+)
 _handler_lock = threading.Lock()
 _handler_installed = False
 
@@ -217,8 +240,10 @@ def _install_capture() -> None:
 
 @contextlib.contextmanager
 def capture_errors() -> typ.Iterator[list[str]]:
-    """Collect what Apprise logs (warnings and errors) in this context, which
-    usually says why a service failed."""
+    """Collect what Apprise logs (warnings and errors) in this context.
+
+    That output usually says why a service failed.
+    """
     _install_capture()
     sink: list[str] = []
     token = _capture.set(sink)
@@ -237,12 +262,13 @@ def error_text(messages: list[str]) -> str:
             seen.append(message)
     text = mask_urls(' · '.join(seen[-3:]))
     if len(text) > _ERROR_CHARS:
-        text = text[:_ERROR_CHARS - 1] + '…'
+        text = text[: _ERROR_CHARS - 1] + '…'
     return text
 
 
 class Message(typ.NamedTuple):
     """A stored log entry."""
+
     id: int
     ts: float
     input: str
@@ -263,6 +289,7 @@ class Message(typ.NamedTuple):
 
 class Counter(typ.NamedTuple):
     """How often a recipient was used, since `since`."""
+
     rule: str
     hits: int
     delivered: int
@@ -311,11 +338,16 @@ class ActivityLog:
     """The message log and recipient counters in one SQLite file."""
 
     def __init__(self, path: Path) -> None:
+        """Open (creating it if needed) the log stored at `path`."""
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(str(self.path), check_same_thread=False,
-                                   isolation_level=None, timeout=5)
+        self._db = sqlite3.connect(
+            str(self.path),
+            check_same_thread=False,
+            isolation_level=None,
+            timeout=5,
+        )
         self._db.row_factory = sqlite3.Row
         with self._lock:
             try:
@@ -335,14 +367,24 @@ class ActivityLog:
     def settings(self) -> dict[str, int]:
         """Retention and privacy settings, with defaults filled in."""
         with self._lock:
-            rows = self._db.execute('SELECT key, value FROM settings').fetchall()
+            rows = self._db.execute(
+                'SELECT key, value FROM settings'
+            ).fetchall()
         values = dict(DEFAULTS)
-        values.update({row['key']: int(row['value']) for row in rows
-                       if row['key'] in DEFAULTS})
+        values.update(
+            {
+                row['key']: int(row['value'])
+                for row in rows
+                if row['key'] in DEFAULTS
+            }
+        )
         return values
 
     def update_settings(self, **values: int) -> None:
-        """Change settings (retention_days, max_messages, store_preview)."""
+        """Change settings.
+
+        The keys are retention_days, max_messages and store_preview.
+        """
         with self._lock:
             for key, value in values.items():
                 if key not in DEFAULTS:
@@ -350,7 +392,8 @@ class ActivityLog:
                 self._db.execute(
                     'INSERT INTO settings (key, value) VALUES (?, ?) '
                     'ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-                    (key, int(value)))
+                    (key, int(value)),
+                )
         self.prune()
         if not values.get('store_preview', 1):
             with self._lock:
@@ -358,15 +401,25 @@ class ActivityLog:
 
     # ---- writing ----
 
-    def record(self, trace: Trace, response: str,
-               status: typ.Optional[str] = None) -> int:
-        """Store a finished message and count its routes. Returns its id."""
+    def record(
+        self, trace: Trace, response: str, status: typ.Optional[str] = None
+    ) -> int:
+        """Store a finished message, count its routes, return its id."""
         settings = self.settings()
         status = status or trace.status()
         now = time.time()
-        text = preview(trace.body, trace.html) if settings['store_preview'] else ''
-        rules = sorted({rule for _, rule, outcome in trace.routes
-                        if outcome == 'matched' and rule})
+        text = (
+            preview(trace.body, trace.html)
+            if settings['store_preview']
+            else ''
+        )
+        rules = sorted(
+            {
+                rule
+                for _, rule, outcome in trace.routes
+                if outcome == 'matched' and rule
+            }
+        )
         deliveries = [d.__dict__ for d in trace.deliveries]
         with self._lock:
             self._db.execute('BEGIN')
@@ -376,23 +429,49 @@ class ActivityLog:
                     'recipients, subject, size, attachments, preview, status, '
                     'response, routes, deliveries, rules, ms) '
                     'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                    (trace.started, trace.input, clip(trace.client),
-                     clip(trace.login) if trace.login is not None else None,
-                     clip(trace.sender),
-                     json.dumps([clip(a) for a in trace.recipients[:MAX_LISTED]]),
-                     clip(trace.subject), trace.size,
-                     json.dumps([(clip(n), size) for n, size
-                                 in trace.attachments[:MAX_LISTED]]),
-                     text, status, clip(response, _ERROR_CHARS),
-                     json.dumps([(clip(a), rule, outcome) for a, rule, outcome
-                                 in trace.routes[:MAX_LISTED]]),
-                     json.dumps(deliveries),
-                     ''.join(f'|{r}|' for r in rules),
-                     int((now - trace.started) * 1000)))
+                    (
+                        trace.started,
+                        trace.input,
+                        clip(trace.client),
+                        clip(trace.login) if trace.login is not None else None,
+                        clip(trace.sender),
+                        json.dumps(
+                            [clip(a) for a in trace.recipients[:MAX_LISTED]]
+                        ),
+                        clip(trace.subject),
+                        trace.size,
+                        json.dumps(
+                            [
+                                (clip(n), size)
+                                for n, size in trace.attachments[:MAX_LISTED]
+                            ]
+                        ),
+                        text,
+                        status,
+                        clip(response, _ERROR_CHARS),
+                        json.dumps(
+                            [
+                                (clip(a), rule, outcome)
+                                for a, rule, outcome in trace.routes[
+                                    :MAX_LISTED
+                                ]
+                            ]
+                        ),
+                        json.dumps(deliveries),
+                        ''.join(f'|{r}|' for r in rules),
+                        int((now - trace.started) * 1000),
+                    ),
+                )
                 for _, rule, outcome in trace.routes:
-                    name = rule if outcome == 'matched' and rule else {
-                        'unknown': UNKNOWN, 'no_match': NO_MATCH,
-                        'invalid': INVALID}.get(outcome)
+                    name = (
+                        rule
+                        if outcome == 'matched' and rule
+                        else {
+                            'unknown': UNKNOWN,
+                            'no_match': NO_MATCH,
+                            'invalid': INVALID,
+                        }.get(outcome)
+                    )
                     if name is None:
                         continue
                     sent = [d for d in trace.deliveries if d.rule == name]
@@ -405,7 +484,8 @@ class ActivityLog:
                         'delivered = delivered + excluded.delivered, '
                         'failed = failed + excluded.failed, '
                         'last_hit = excluded.last_hit',
-                        (name, int(ok), int(failed), trace.started, now))
+                        (name, int(ok), int(failed), trace.started, now),
+                    )
                 self._db.execute('COMMIT')
             except BaseException:
                 self._db.execute('ROLLBACK')
@@ -421,11 +501,13 @@ class ActivityLog:
         cutoff = time.time() - settings['retention_days'] * 86400
         with self._lock:
             removed = self._db.execute(
-                'DELETE FROM messages WHERE ts < ?', (cutoff,)).rowcount
+                'DELETE FROM messages WHERE ts < ?', (cutoff,)
+            ).rowcount
             removed += self._db.execute(
                 'DELETE FROM messages WHERE id <= (SELECT id FROM messages '
                 'ORDER BY id DESC LIMIT 1 OFFSET ?)',
-                (max(settings['max_messages'], 1),)).rowcount
+                (max(settings['max_messages'], 1),),
+            ).rowcount
         return max(removed, 0)
 
     def clear(self) -> None:
@@ -439,14 +521,22 @@ class ActivityLog:
             if rule is None:
                 self._db.execute('DELETE FROM counters')
             else:
-                self._db.execute('DELETE FROM counters WHERE rule = ?', (rule,))
+                self._db.execute(
+                    'DELETE FROM counters WHERE rule = ?', (rule,)
+                )
 
     # ---- reading ----
 
-    def messages(self, limit: int = 100, before: typ.Optional[int] = None,
-                 status: str = '', input_: str = '', rule: str = '',
-                 search: str = '') -> list[Message]:
-        """Logged messages, newest first, with optional filters."""
+    def messages(
+        self,
+        limit: int = 100,
+        before: typ.Optional[int] = None,
+        status: str = '',
+        input_: str = '',
+        rule: str = '',
+        search: str = '',
+    ) -> list[Message]:
+        """Return logged messages, newest first, optionally filtered."""
         where, args = self._filters(status, input_, rule, search)
         if before:
             where.append('id < ?')
@@ -464,12 +554,19 @@ class ActivityLog:
         """One logged message."""
         with self._lock:
             row = self._db.execute(
-                'SELECT * FROM messages WHERE id = ?', (message_id,)).fetchone()
+                'SELECT * FROM messages WHERE id = ?', (message_id,)
+            ).fetchone()
         return _message(row) if row else None
 
     @staticmethod
-    def _filters(status: str, input_: str, rule: str,
-                 search: str) -> tuple[list[str], list[typ.Any]]:
+    def _filters(
+        status: str, input_: str, rule: str, search: str
+    ) -> tuple[list[str], list[typ.Any]]:
+        """Build the SQL conditions and arguments for message filters.
+
+        An empty filter matches everything; status 'problems' matches
+        every message that was not delivered.
+        """
         where: list[str] = []
         args: list[typ.Any] = []
         if status == 'problems':
@@ -487,7 +584,8 @@ class ActivityLog:
             pattern = '%' + _like(search) + '%'
             where.append(
                 "(subject LIKE ? ESCAPE '\\' OR sender LIKE ? ESCAPE '\\' "
-                "OR recipients LIKE ? ESCAPE '\\' OR login LIKE ? ESCAPE '\\')")
+                "OR recipients LIKE ? ESCAPE '\\' OR login LIKE ? ESCAPE '\\')"
+            )
             args.extend([pattern] * 4)
         return where, args
 
@@ -496,7 +594,9 @@ class ActivityLog:
         with self._lock:
             rows = self._db.execute(
                 'SELECT status, COUNT(*) AS n FROM messages WHERE ts >= ? '
-                'GROUP BY status', (since,)).fetchall()
+                'GROUP BY status',
+                (since,),
+            ).fetchall()
         counts = {row['status']: int(row['n']) for row in rows}
         counts['total'] = sum(counts.values())
         return counts
@@ -504,17 +604,25 @@ class ActivityLog:
     def stored(self) -> int:
         """How many messages the log holds."""
         with self._lock:
-            return int(self._db.execute(
-                'SELECT COUNT(*) FROM messages').fetchone()[0])
+            return int(
+                self._db.execute('SELECT COUNT(*) FROM messages').fetchone()[0]
+            )
 
     def counters(self) -> dict[str, Counter]:
         """Every recipient's counter, by recipient key."""
         with self._lock:
             rows = self._db.execute('SELECT * FROM counters').fetchall()
-        return {row['rule']: Counter(
-            rule=row['rule'], hits=int(row['hits']),
-            delivered=int(row['delivered']), failed=int(row['failed']),
-            last_hit=row['last_hit'], since=float(row['since'])) for row in rows}
+        return {
+            row['rule']: Counter(
+                rule=row['rule'],
+                hits=int(row['hits']),
+                delivered=int(row['delivered']),
+                failed=int(row['failed']),
+                last_hit=row['last_hit'],
+                since=float(row['since']),
+            )
+            for row in rows
+        }
 
 
 def _like(text: str) -> str:
@@ -522,23 +630,32 @@ def _like(text: str) -> str:
 
 
 def _message(row: sqlite3.Row) -> Message:
+    """Turn a row of the messages table into a `Message`."""
     return Message(
-        id=int(row['id']), ts=float(row['ts']), input=row['input'],
-        client=row['client'], login=row['login'], sender=row['sender'],
-        recipients=json.loads(row['recipients']), subject=row['subject'],
+        id=int(row['id']),
+        ts=float(row['ts']),
+        input=row['input'],
+        client=row['client'],
+        login=row['login'],
+        sender=row['sender'],
+        recipients=json.loads(row['recipients']),
+        subject=row['subject'],
         size=int(row['size']),
         attachments=[tuple(a) for a in json.loads(row['attachments'])],
-        preview=row['preview'], status=row['status'], response=row['response'],
+        preview=row['preview'],
+        status=row['status'],
+        response=row['response'],
         routes=[tuple(r) for r in json.loads(row['routes'])],
         deliveries=[Delivery(**d) for d in json.loads(row['deliveries'])],
-        ms=int(row['ms']))
+        ms=int(row['ms']),
+    )
 
 
 _logs: dict[Path, ActivityLog] = {}
 
 
 def open_log(path: Path) -> ActivityLog:
-    """The log stored at `path`, opened once per process."""
+    """Return the log stored at `path`, opened once per process."""
     key = Path(path).resolve()
     if key not in _logs:
         _logs[key] = ActivityLog(key)

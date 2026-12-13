@@ -1,6 +1,6 @@
-"""
-Serving the web interface: TLS setup and running uvicorn, either inside the
-MsgFlock process or on its own.
+"""Serve the web interface: TLS setup and running uvicorn.
+
+The interface runs either inside the MsgFlock process or on its own.
 """
 
 from __future__ import annotations
@@ -22,8 +22,10 @@ _logger = logging.getLogger(__name__)
 
 
 def self_signed_certificate(data_dir: Path) -> tuple[str, str]:
-    """Return (certfile, keyfile) for a self-signed certificate in the data
-    folder, creating it on first use."""
+    """Return (certfile, keyfile) for a self-signed certificate.
+
+    The certificate is kept in the data folder and created on first use.
+    """
     certfile = data_dir / 'selfsigned.crt'
     keyfile = data_dir / 'selfsigned.key'
     if certfile.exists() and keyfile.exists():
@@ -76,11 +78,14 @@ def self_signed_certificate(data_dir: Path) -> tuple[str, str]:
 
 
 def uvicorn_config(app: typ.Any, settings: Settings) -> uvicorn.Config:
-    """The uvicorn configuration for these settings."""
+    """Return the uvicorn configuration for these settings."""
     tls: dict[str, str] = {}
     if settings.tls != 'off':
         if settings.certfile and settings.keyfile:
-            tls = {'ssl_certfile': settings.certfile, 'ssl_keyfile': settings.keyfile}
+            tls = {
+                'ssl_certfile': settings.certfile,
+                'ssl_keyfile': settings.keyfile,
+            }
         else:
             certfile, keyfile = self_signed_certificate(settings.data_dir)
             tls = {'ssl_certfile': certfile, 'ssl_keyfile': keyfile}
@@ -94,8 +99,9 @@ def uvicorn_config(app: typ.Any, settings: Settings) -> uvicorn.Config:
         host=settings.host,
         port=settings.port,
         log_level='warning',
-        # The app handles X-Forwarded-* itself (after noting the direct peer
-        # for trusted header sign-in), with the same trusted proxies.
+        # The app handles X-Forwarded-* itself (after noting the direct
+        # peer for trusted header sign-in), with the same trusted
+        # proxies.
         proxy_headers=False,
         server_header=False,
         access_log=False,
@@ -109,6 +115,7 @@ class EmbeddedServer(uvicorn.Server):
 
     @contextlib.contextmanager
     def capture_signals(self) -> typ.Generator[None, None, None]:
+        """Install no signal handlers (MsgFlock has its own)."""
         yield
 
 
@@ -118,13 +125,17 @@ def start_embedded(
     on_saved: typ.Callable[[], typ.Any],
 ) -> EmbeddedServer:
     """Start the web interface on MsgFlock's event loop."""
-    from msgflock_web.app import create_app  # pylint: disable=import-outside-toplevel
+    # pylint: disable-next=import-outside-toplevel
+    from msgflock_web.app import create_app
 
     app = create_app(settings, on_saved=on_saved)
     server = EmbeddedServer(uvicorn_config(app, settings))
     scheme = 'http' if settings.tls == 'off' else 'https'
     _logger.info(
-        'Web interface listening on %s://%s:%d', scheme, settings.host, settings.port
+        'Web interface listening on %s://%s:%d',
+        scheme,
+        settings.host,
+        settings.port,
     )
     loop.create_task(server.serve())
     return server
@@ -133,9 +144,12 @@ def start_embedded(
 def run_standalone() -> None:
     """Run only the web interface (useful for development)."""
     logging.basicConfig(
-        level=logging.INFO, format='[%(asctime)s] %(levelname)s:%(name)s:%(message)s'
+        level=logging.INFO,
+        format='[%(asctime)s] %(levelname)s:%(name)s:%(message)s',
     )
-    from msgflock_web.app import create_app  # pylint: disable=import-outside-toplevel
+    # pylint: disable-next=import-outside-toplevel
+    from msgflock_web.app import create_app
+
     # pylint: disable-next=import-outside-toplevel
     from msgflock.skeleton import warn_old_env_vars
 

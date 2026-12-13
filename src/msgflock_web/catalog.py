@@ -1,6 +1,6 @@
-"""
-The list of notification services that the installed Apprise supports, in a
-form the URL builder can use.
+"""The notification services that the installed Apprise supports.
+
+They are listed in a form the URL builder can use.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ _COMMON_ARGS = {
 
 
 def _values(raw: typ.Any) -> list[str]:
+    """Turn the allowed values of an Apprise field into a list."""
     if raw is None:
         return []
     if isinstance(raw, str):
@@ -48,6 +49,7 @@ def _values(raw: typ.Any) -> list[str]:
 
 
 def _field(key: str, spec: dict[str, typ.Any]) -> dict[str, typ.Any]:
+    """Turn one Apprise template field into a URL builder field."""
     return {
         'key': key,
         'name': str(spec.get('name', key)).strip(),
@@ -55,7 +57,9 @@ def _field(key: str, spec: dict[str, typ.Any]) -> dict[str, typ.Any]:
         'required': bool(spec.get('required', False)),
         'private': bool(spec.get('private', False)),
         'values': _values(spec.get('values')),
-        'default': None if spec.get('default') is None else str(spec.get('default')),
+        'default': None
+        if spec.get('default') is None
+        else str(spec.get('default')),
         'delim': list(spec.get('delim', []) or []),
         'map_to': str(spec.get('map_to', key)),
         'prefix': str(spec.get('prefix', '') or ''),
@@ -65,8 +69,10 @@ def _field(key: str, spec: dict[str, typ.Any]) -> dict[str, typ.Any]:
 
 
 def _group_members(tokens: dict[str, typ.Any]) -> dict[str, str]:
-    """Tokens that are only parts of a list token (e.g. one target), mapped to
-    the list token that holds them."""
+    """Tokens that are only parts of a list token (e.g.
+
+    one target), mapped to the list token that holds them.
+    """
     members: dict[str, str] = {}
     for key, spec in tokens.items():
         group = spec.get('group')
@@ -80,7 +86,9 @@ def services() -> list[dict[str, typ.Any]]:
     """Every enabled Apprise service, sorted by name."""
     import apprise  # pylint: disable=import-outside-toplevel
 
-    details = apprise.Apprise().details(show_requirements=True, show_disabled=False)
+    details = apprise.Apprise().details(
+        show_requirements=True, show_disabled=False
+    )
     out: list[dict[str, typ.Any]] = []
     for schema in details.get('schemas', []):
         if not schema.get('enabled', True):
@@ -93,7 +101,9 @@ def services() -> list[dict[str, typ.Any]]:
         }
         members = _group_members(tokens)
         kwargs = {
-            k: v for k, v in (info.get('kwargs') or {}).items() if isinstance(v, dict)
+            k: v
+            for k, v in (info.get('kwargs') or {}).items()
+            if isinstance(v, dict)
         }
         args = {
             k: v
@@ -106,7 +116,9 @@ def services() -> list[dict[str, typ.Any]]:
         out.append(
             {
                 'id': (
-                    protocols[0] if protocols else str(schema.get('service_name'))
+                    protocols[0]
+                    if protocols
+                    else str(schema.get('service_name'))
                 ).lower(),
                 'name': str(schema.get('service_name')),
                 'service_url': schema.get('service_url') or '',
@@ -118,13 +130,17 @@ def services() -> list[dict[str, typ.Any]]:
                     str(p) for p in schema.get('secure_protocols') or ()
                 ],
                 'category': str(schema.get('category') or ''),
-                'tokens': [_field(k, v) for k, v in tokens.items() if k not in members],
-                # A URL form may name a part (ntfy://{topic}) that the form
-                # fills through its list token ({targets}).
+                'tokens': [
+                    _field(k, v) for k, v in tokens.items() if k not in members
+                ],
+                # A URL form may name a part (ntfy://{topic}) that the
+                # form fills through its list token ({targets}).
                 'parts': members,
                 'kwargs': [_field(k, v) for k, v in kwargs.items()],
                 'args': [
-                    _field(k, v) for k, v in args.items() if k not in _COMMON_ARGS
+                    _field(k, v)
+                    for k, v in args.items()
+                    if k not in _COMMON_ARGS
                 ],
                 'common_args': [
                     _field(k, v) for k, v in args.items() if k in _COMMON_ARGS
@@ -136,19 +152,20 @@ def services() -> list[dict[str, typ.Any]]:
 
 
 def apprise_version() -> str:
-    """The installed Apprise version."""
+    """Return the installed Apprise version."""
     import apprise  # pylint: disable=import-outside-toplevel
 
     return str(getattr(apprise, '__version__', 'unknown'))
 
 
 def service_for(schema: str) -> typ.Optional[dict[str, typ.Any]]:
-    """The catalog entry for a URL schema, such as 'discord'."""
+    """Return the catalog entry for a URL schema, such as 'discord'."""
     schema = schema.lower()
     return next((s for s in services() if schema in s['protocols']), None)
 
 
 def _plugin(schema: str) -> typ.Any:
+    """Return the Apprise plugin class for a URL schema."""
     import apprise  # pylint: disable=import-outside-toplevel
 
     manager = getattr(apprise, 'N_MGR', None)
@@ -171,9 +188,9 @@ def _text(value: typ.Any) -> typ.Any:
 def parse_url(url: str) -> dict[str, typ.Any]:
     """Split an Apprise URL into the fields of its service's form.
 
-    Returns {'service': id, 'schema', 'tokens': {key: value}, 'args': {key:
-    value}, 'kwargs': {key: {name: value}}}. Raises ValueError if Apprise
-    can't read the URL.
+    Returns {'service': id, 'schema', 'tokens': {key: value}, 'args':
+    {key: value}, 'kwargs': {key: {name: value}}}. Raises ValueError if
+    Apprise can't read the URL.
     """
     schema = url.split('://', 1)[0].lower() if '://' in url else ''
     entry = service_for(schema) if schema else None
@@ -213,6 +230,7 @@ def parse_url(url: str) -> dict[str, typ.Any]:
 
 
 def _convert(spec: dict[str, typ.Any], value: typ.Any) -> typ.Any:
+    """Convert a form value to the type an Apprise field expects."""
     kind = spec['type']
     if kind.startswith('list'):
         if isinstance(value, str):
@@ -234,9 +252,12 @@ def build_url(
     args: dict[str, typ.Any],
     kwargs: typ.Optional[dict[str, dict[str, str]]] = None,
 ) -> str:
-    """Make an Apprise URL from form fields, using the service's own code, so
-    the URL is always one Apprise reads back the same way. Raises ValueError
-    with a reason if the fields don't make a valid notification target."""
+    """Make an Apprise URL from form fields.
+
+    The service's own code builds it, so the URL is always one Apprise
+    reads back the same way. Raises ValueError with a reason if the
+    fields don't make a valid notification target.
+    """
     schema = schema.lower()
     entry = service_for(schema)
     if entry is None:
@@ -299,14 +320,21 @@ def _check_template(entry: dict[str, typ.Any], filled: set[str]) -> None:
     """Require the fields of at least one of the service's URL forms."""
     parts = entry.get('parts', {})
     templates = [
-        {parts.get(k, k) for k in _template_tokens(t)} for t in entry['templates']
+        {parts.get(k, k) for k in _template_tokens(t)}
+        for t in entry['templates']
     ]
     if not templates or any(t <= filled for t in templates):
         return
     names = {t['key']: t['name'] for t in entry['tokens']}
-    closest = min(templates, key=lambda t: len(t - filled)) if filled else templates[0]
+    closest = (
+        min(templates, key=lambda t: len(t - filled))
+        if filled
+        else templates[0]
+    )
     raise ValueError(
-        'Fill in: ' + ', '.join(names.get(k, k) for k in sorted(closest - filled)) + '.'
+        'Fill in: '
+        + ', '.join(names.get(k, k) for k in sorted(closest - filled))
+        + '.'
     )
 
 
@@ -319,8 +347,11 @@ def _canonical(plugin: typ.Any, url: str) -> typ.Optional[str]:
 
 
 def _shorten(plugin: typ.Any, url: str, chosen: dict[str, bool]) -> str:
-    """Drop query options the user didn't set, as long as Apprise reads the
-    shorter URL exactly the same way."""
+    """Drop query options the user didn't set.
+
+    An option is only dropped if Apprise reads the shorter URL exactly
+    the same way.
+    """
     from urllib.parse import (
         parse_qsl,
         urlencode,
@@ -337,7 +368,9 @@ def _shorten(plugin: typ.Any, url: str, chosen: dict[str, bool]) -> str:
         if chosen.get(item[0].lower()):
             continue
         trial = [k for k in kept if k != item]
-        candidate = base + ('?' + urlencode(trial, safe='+,@:/') if trial else '')
+        candidate = base + (
+            '?' + urlencode(trial, safe='+,@:/') if trial else ''
+        )
         if _canonical(plugin, candidate) == target:
             kept = trial
     return base + ('?' + urlencode(kept, safe='+,@:/') if kept else '')

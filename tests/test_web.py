@@ -1,6 +1,4 @@
-"""
-Tests for the configuration web interface.
-"""
+"""Tests for the configuration web interface."""
 
 import re
 import typing as typ
@@ -14,7 +12,11 @@ pytest.importorskip('fastapi')
 from fastapi.testclient import TestClient  # noqa: E402
 
 from msgflock_web.app import create_app  # noqa: E402
-from msgflock_web.configfile import EnvVar, MsgFlockFile, validate_text  # noqa: E402
+from msgflock_web.configfile import (  # noqa: E402
+    EnvVar,
+    MsgFlockFile,
+    validate_text,
+)
 from msgflock_web.settings import Settings  # noqa: E402
 
 PASSWORD = 'correct horse battery'
@@ -60,7 +62,11 @@ def _login(client: TestClient) -> str:
     page = client.get('/login')
     res = client.post(
         '/login',
-        data={'csrf': _csrf(page.text), 'username': 'admin', 'password': PASSWORD},
+        data={
+            'csrf': _csrf(page.text),
+            'username': 'admin',
+            'password': PASSWORD,
+        },
     )
     assert res.status_code == 200, res.text
     return _csrf(res.text)
@@ -75,15 +81,17 @@ def test_requires_login(client: TestClient) -> None:
 
 
 def test_bad_login_and_throttle(client: TestClient) -> None:
-    """Wrong passwords fail, and repeated failures lock the client out."""
+    """Wrong passwords fail; repeated failures lock the client out."""
     csrf = _csrf(client.get('/login').text)
     for _ in range(5):
         res = client.post(
-            '/login', data={'csrf': csrf, 'username': 'admin', 'password': 'nope'}
+            '/login',
+            data={'csrf': csrf, 'username': 'admin', 'password': 'nope'},
         )
         assert res.status_code == 401
     res = client.post(
-        '/login', data={'csrf': csrf, 'username': 'admin', 'password': PASSWORD}
+        '/login',
+        data={'csrf': csrf, 'username': 'admin', 'password': PASSWORD},
     )
     assert res.status_code == 429
 
@@ -96,7 +104,7 @@ def test_csrf_required(client: TestClient) -> None:
 
 
 def test_recipient_round_trip(client: TestClient, tmp_path: Path) -> None:
-    """Adding a recipient writes YAML that MsgFlock loads, and reloads it."""
+    """Adding a recipient writes YAML that MsgFlock (re)loads."""
     csrf = _login(client)
     res = client.post(
         '/recipients/save',
@@ -152,7 +160,7 @@ def test_invalid_url_is_rejected(client: TestClient, tmp_path: Path) -> None:
 
 
 def test_server_and_logins(client: TestClient, tmp_path: Path) -> None:
-    """Server settings and SMTP logins end up in the right YAML sections."""
+    """Server settings and SMTP logins go to the right YAML sections."""
     csrf = _login(client)
     (tmp_path / 'config').mkdir()
     (tmp_path / 'config' / 'msgflock.conf').write_text(
@@ -175,10 +183,17 @@ def test_server_and_logins(client: TestClient, tmp_path: Path) -> None:
     assert res.status_code == 200, res.text
     res = client.post(
         '/logins',
-        data={'csrf': csrf, 'action': 'save', 'username': 'dev', 'password': 'pw'},
+        data={
+            'csrf': csrf,
+            'action': 'save',
+            'username': 'dev',
+            'password': 'pw',
+        },
     )
     assert res.status_code == 200
-    doc = MsgFlockFile.from_text((tmp_path / 'config' / 'msgflock.conf').read_text())
+    doc = MsgFlockFile.from_text(
+        (tmp_path / 'config' / 'msgflock.conf').read_text()
+    )
     assert doc.data['listen'] == {'port': 2525}
     assert doc.data['tls'] == {
         'mode': 'starttls',
@@ -202,13 +217,17 @@ def test_server_and_logins(client: TestClient, tmp_path: Path) -> None:
     assert res.status_code == 400
 
 
-def test_raw_yaml_backups_and_restore(client: TestClient, tmp_path: Path) -> None:
-    """The YAML editor keeps comments, and older versions can be restored."""
+def test_raw_yaml_backups_and_restore(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """The YAML editor keeps comments; old versions can be restored."""
     csrf = _login(client)
     first = '# mine\nconfigs:\n  one:\n    urls: [json://localhost]\n'
     second = first.replace('one', 'two')
     for text in (first, second):
-        res = client.post('/yaml', data={'csrf': csrf, 'action': 'save', 'text': text})
+        res = client.post(
+            '/yaml', data={'csrf': csrf, 'action': 'save', 'text': text}
+        )
         assert res.status_code == 200
     assert (tmp_path / 'config' / 'msgflock.conf').read_text() == second
     res = client.post(
@@ -217,7 +236,9 @@ def test_raw_yaml_backups_and_restore(client: TestClient, tmp_path: Path) -> Non
     assert res.status_code == 400
     backups = sorted((tmp_path / 'data' / 'backups').iterdir())
     assert len(backups) == 1 and backups[0].read_text() == first
-    client.post('/backups/restore', data={'csrf': csrf, 'name': backups[0].name})
+    client.post(
+        '/backups/restore', data={'csrf': csrf, 'name': backups[0].name}
+    )
     assert (tmp_path / 'config' / 'msgflock.conf').read_text() == first
     res = client.post(
         '/backups/restore', data={'csrf': csrf, 'name': '../../etc/passwd'}
@@ -226,7 +247,7 @@ def test_raw_yaml_backups_and_restore(client: TestClient, tmp_path: Path) -> Non
 
 
 def test_services_api(client: TestClient) -> None:
-    """The URL builder gets Apprise's service list, and URLs can be checked."""
+    """The URL builder lists Apprise's services and checks URLs."""
     csrf = _login(client)
     services = client.get('/api/services').json()['services']
     assert any(s['name'] == 'Discord' for s in services)
@@ -241,7 +262,7 @@ def test_services_api(client: TestClient) -> None:
 
 
 def test_setup_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without a preset password, the first account needs the logged token."""
+    """Without a preset password, the first admin needs the token."""
     monkeypatch.setenv('MSGFLOCK_WEB_INSECURE_COOKIES', '1')
     settings = _settings(tmp_path, admin_password='')
     with TestClient(create_app(settings)) as client:
@@ -262,9 +283,10 @@ def test_setup_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_preserves_unknown_url_options() -> None:
-    """Per-URL Apprise options that the form doesn't show survive a save."""
+    """Per-URL Apprise options the form doesn't show survive a save."""
     doc = MsgFlockFile.from_text(
-        'configs:\n  a:\n    urls:\n      - json://localhost:\n          - tag: x\n'
+        'configs:\n  a:\n    urls:\n      - json://localhost:\n'
+        '          - tag: x\n'
         '            format: html\n'
     )
     doc.set_recipients(doc.recipients())
@@ -280,14 +302,16 @@ def test_yaml_parser_is_safe() -> None:
 
 def test_env_var_field_parsing() -> None:
     """'!env_var NAME [default]' in a form field becomes an EnvVar."""
-    assert EnvVar.parse(' !env_var TOKEN  a default ') == EnvVar('TOKEN', 'a default')
+    assert EnvVar.parse(' !env_var TOKEN  a default ') == EnvVar(
+        'TOKEN', 'a default'
+    )
     assert EnvVar.parse('!env_var TOKEN') == EnvVar('TOKEN')
     assert EnvVar.parse('!env_varTOKEN') is None
     assert EnvVar.parse('plain') is None
 
 
 def test_match_filters_round_trip(client: TestClient, tmp_path: Path) -> None:
-    """Sender and subject filters are saved where MsgFlock reads them."""
+    """Sender and subject filters go where MsgFlock reads them."""
     csrf = _login(client)
     common = {
         'csrf': csrf,
@@ -314,14 +338,19 @@ def test_match_filters_round_trip(client: TestClient, tmp_path: Path) -> None:
         '/recipients/save', data={**common, 'original': '', 'key': 'cameras*'}
     )
     assert res.status_code == 200, res.text
-    doc = MsgFlockFile.from_text((tmp_path / 'config' / 'msgflock.conf').read_text())
+    doc = MsgFlockFile.from_text(
+        (tmp_path / 'config' / 'msgflock.conf').read_text()
+    )
     assert doc.data['configs']['cameras']['msgflock']['match'] == {
         'from': '*@frontdoor.lan',
         'subject': ['*motion*', '*person*'],
     }
     assert 'match' not in doc.data['configs']['cameras*']['msgflock']
     first, second = doc.recipients()
-    assert first.match_subject == ['*motion*', '*person*'] and not second.match_from
+    assert (
+        first.match_subject == ['*motion*', '*person*']
+        and not second.match_from
+    )
     page = client.get('/recipients/edit', params={'key': 'cameras'})
     assert '*@frontdoor.lan' in page.text
 
@@ -330,7 +359,8 @@ def test_unknown_msgflock_options_survive() -> None:
     """Keys under `msgflock:` that the form doesn't know are kept."""
     doc = MsgFlockFile.from_text(
         'configs:\n  a:\n    urls: [json://localhost]\n    msgflock:\n'
-        '      future_option: 1\n      match:\n        from: x\n        later: y\n'
+        '      future_option: 1\n      match:\n        from: x\n'
+        '        later: y\n'
     )
     doc.set_recipients(doc.recipients())
     assert doc.data['configs']['a']['msgflock'] == {
@@ -339,13 +369,20 @@ def test_unknown_msgflock_options_survive() -> None:
     }
 
 
-def test_http_api_settings_and_auth(client: TestClient, tmp_path: Path) -> None:
+def test_http_api_settings_and_auth(
+    client: TestClient, tmp_path: Path
+) -> None:
     """The Inputs page and Logins page write the http section."""
     csrf = _login(client)
     (tmp_path / 'config').mkdir()
     conf = tmp_path / 'config' / 'msgflock.conf'
     conf.write_text('configs:\n  a:\n    urls: [json://localhost]\n')
-    base = {'csrf': csrf, 'tls_mode': 'off', 'http_enabled': 'on', 'http_port': '8000'}
+    base = {
+        'csrf': csrf,
+        'tls_mode': 'off',
+        'http_enabled': 'on',
+        'http_port': '8000',
+    }
     res = client.post('/server', data=base)  # SMTP off, API on
     assert res.status_code == 200, res.text
     res = client.post(
@@ -359,9 +396,16 @@ def test_http_api_settings_and_auth(client: TestClient, tmp_path: Path) -> None:
         },
     )
     assert res.status_code == 200, res.text
-    add = {'csrf': csrf, 'kind': 'http', 'action': 'add_token', 'token_name': 'ci'}
+    add = {
+        'csrf': csrf,
+        'kind': 'http',
+        'action': 'add_token',
+        'token_name': 'ci',
+    }
     assert client.post('/logins', data=add).status_code == 200
-    assert client.post('/logins', data=add).status_code == 400  # duplicate name
+    assert (
+        client.post('/logins', data=add).status_code == 400
+    )  # duplicate name
     doc = MsgFlockFile.from_text(conf.read_text())
     assert doc.data['smtp'] == {'enabled': False}
     assert doc.data['http']['listen'] == {'port': 8000}
@@ -397,7 +441,9 @@ def test_service_form_round_trip() -> None:
     # pylint: disable=import-outside-toplevel
     from msgflock_web import catalog
 
-    parsed = catalog.parse_url('pover://ukey123@tokenabc/dev1/dev2?priority=high')
+    parsed = catalog.parse_url(
+        'pover://ukey123@tokenabc/dev1/dev2?priority=high'
+    )
     assert parsed['tokens']['user_key'] == 'ukey123'
     assert parsed['tokens']['targets'] == ['dev1', 'dev2']
     assert parsed['args'] == {'priority': 'high'}
@@ -405,7 +451,9 @@ def test_service_form_round_trip() -> None:
     assert url == 'pover://ukey123@tokenabc/dev1/dev2/?priority=high'
 
     url = catalog.build_url(
-        'discord', {'webhook_id': '123456', 'webhook_token': 'abc'}, {'tts': 'yes'}
+        'discord',
+        {'webhook_id': '123456', 'webhook_token': 'abc'},
+        {'tts': 'yes'},
     )
     assert url == 'discord://123456/abc/?tts=yes'
     parsed = catalog.parse_url('json://u:p@host:8080/path?+X-Head=1')
@@ -426,7 +474,10 @@ def test_service_form_api(client: TestClient) -> None:
     res = client.post(
         '/api/build-url',
         headers=headers,
-        json={'schema': 'ntfy', 'tokens': {'host': 'ntfy.sh', 'targets': 'alerts'}},
+        json={
+            'schema': 'ntfy',
+            'tokens': {'host': 'ntfy.sh', 'targets': 'alerts'},
+        },
     )
     assert res.json() == {'ok': True, 'url': 'ntfy://ntfy.sh/alerts'}
     res = client.post(
@@ -436,11 +487,16 @@ def test_service_form_api(client: TestClient) -> None:
     assert client.post('/api/build-url', json={}).status_code == 403
     services = client.get('/api/services').json()['services']
     discord = next(s for s in services if s['name'] == 'Discord')
-    assert {t['key'] for t in discord['tokens']} >= {'webhook_id', 'webhook_token'}
+    assert {t['key'] for t in discord['tokens']} >= {
+        'webhook_id',
+        'webhook_token',
+    }
 
 
-def test_input_and_login_conditions(client: TestClient, tmp_path: Path) -> None:
-    """The recipient form saves match.input/login, and the tester explains."""
+def test_input_and_login_conditions(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """The recipient form saves match.input/login; tester explains."""
     csrf = _login(client)
     conf = tmp_path / 'config' / 'msgflock.conf'
     conf.parent.mkdir(exist_ok=True)
@@ -470,7 +526,9 @@ def test_input_and_login_conditions(client: TestClient, tmp_path: Path) -> None:
         },
     )
     assert res.status_code == 200, res.text
-    assert 'token1' in res.text and 'API token' in res.text  # login suggestions
+    assert (
+        'token1' in res.text and 'API token' in res.text
+    )  # login suggestions
     # Both inputs ticked means no input condition.
     res = client.post(
         '/recipients/save',
@@ -484,10 +542,14 @@ def test_input_and_login_conditions(client: TestClient, tmp_path: Path) -> None:
     }
     assert 'match' not in doc.data['configs']['other']['msgflock']
     (alerts,) = [r for r in doc.recipients() if r.key == 'alerts']
-    assert alerts.match_input == ['api'] and alerts.match_login == ['token1', 'ci-*']
+    assert alerts.match_input == ['api'] and alerts.match_login == [
+        'token1',
+        'ci-*',
+    ]
     # Move "alerts" in front of the catch-all.
     client.post(
-        '/recipients/move', data={'csrf': csrf, 'key': 'alerts', 'direction': 'up'}
+        '/recipients/move',
+        data={'csrf': csrf, 'key': 'alerts', 'direction': 'up'},
     )
     page = client.get(
         '/recipients',
@@ -510,7 +572,7 @@ def test_named_tokens_from_list() -> None:
 
 
 def test_build_url_with_list_token_for_a_part() -> None:
-    """ntfy://{topic} is filled through the targets list, without a host."""
+    """ntfy://{topic} is filled from the targets list (no host)."""
     from msgflock_web import catalog
 
     url = catalog.build_url('ntfy', {'targets': ['home-alerts']}, {})
@@ -518,7 +580,7 @@ def test_build_url_with_list_token_for_a_part() -> None:
 
 
 def test_theme_switch(client: TestClient) -> None:
-    """The theme choice is remembered in a cookie and drawn by the server."""
+    """The theme choice is kept in a cookie and drawn by the server."""
     page = client.get('/login')
     assert 'data-theme' not in page.text.split('>', 2)[1]  # auto by default
     assert 'content="light dark"' in page.text
@@ -529,13 +591,18 @@ def test_theme_switch(client: TestClient) -> None:
         headers={'referer': 'http://testserver/login?next=x'},
         follow_redirects=False,
     )
-    assert res.status_code == 303 and res.headers['location'] == '/login?next=x'
+    assert (
+        res.status_code == 303 and res.headers['location'] == '/login?next=x'
+    )
     assert client.cookies.get('msgflock_theme') == 'dark'
     page = client.get('/login')
     assert '<html lang="en" data-theme="dark">' in page.text
     assert 'value="dark" aria-pressed="true"' in page.text
     # Never redirect off the site, and ignore unknown themes.
-    for referer in ('https://evil.example/x', 'http://testserver//evil.example/'):
+    for referer in (
+        'https://evil.example/x',
+        'http://testserver//evil.example/',
+    ):
         res = client.post(
             '/theme',
             data={'csrf': csrf, 'theme': 'neon'},
@@ -554,5 +621,13 @@ def test_logo_and_favicon(client) -> None:
     assert 'rel="icon"' in page
     favicon = client.get('/favicon.ico')
     assert favicon.status_code == 200
-    assert favicon.content == (Path(__file__).parent.parent / 'src' / 'msgflock_web'
-                               / 'static' / 'favicon.ico').read_bytes()
+    assert (
+        favicon.content
+        == (
+            Path(__file__).parent.parent
+            / 'src'
+            / 'msgflock_web'
+            / 'static'
+            / 'favicon.ico'
+        ).read_bytes()
+    )

@@ -1,6 +1,4 @@
-"""
-Tests for the custom Python loader.
-"""
+"""Tests for the custom Python loader."""
 
 import logging
 from io import StringIO
@@ -15,7 +13,7 @@ from msgflock.router import EmailMessage
 
 
 _logger = logging.getLogger(__name__)
-import_path = Path(__file__).parent/'noop_pluggable.py'
+import_path = Path(__file__).parent / 'noop_pluggable.py'
 
 
 @pytest.mark.asyncio
@@ -27,8 +25,12 @@ async def test_import_noop() -> None:
     mrise = load_config(_logger, file)
 
     router = mrise.router
-    notifications = [n async for n
-                     in router.email_to_apprise(_logger, cast(EmailMessage, {}), {})]
+    notifications = [
+        n
+        async for n in router.email_to_apprise(
+            _logger, cast(EmailMessage, {}), {}
+        )
+    ]
     assert len(notifications) == 1
     notification = notifications[0]
     assert notification.title == 'Hello, World!'
@@ -37,5 +39,6 @@ async def test_import_noop() -> None:
     authenticator = mrise.authenticator
     assert authenticator is not None
     result = authenticator(
-        cast(SMTP, {}), cast(Session, {}), cast(Envelope, {}), '', {})
+        cast(SMTP, {}), cast(Session, {}), cast(Envelope, {}), '', {}
+    )
     assert not result.success

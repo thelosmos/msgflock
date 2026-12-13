@@ -1,6 +1,4 @@
-"""
-Tests for configuration loading.
-"""
+"""Tests for configuration loading."""
 
 import logging
 from io import StringIO
@@ -60,7 +58,7 @@ def test_load() -> None:
 
 
 def test_multi_load() -> None:
-    """Tests a sucessful load with :fun:`load_config` with multiple configs."""
+    """Test loading multiple configs with :func:`load_config`."""
     file = StringIO("""
         configs:
           test1:
@@ -86,8 +84,7 @@ def test_multi_load() -> None:
 
 
 def test_msgflock_options() -> None:
-    """Tests a successful load with :fun:`load_config` with MsgFlock-specific
-    options."""
+    """Test loading MsgFlock options with :func:`load_config`."""
     file = StringIO("""
         configs:
           test:
@@ -121,7 +118,7 @@ def test_msgflock_options() -> None:
 
 
 def test_config_keys() -> None:
-    """Tests the config key parser with both string and full email formats."""
+    """Test the config key parser with names and email addresses."""
     with pytest.raises(SystemExit):
         file = StringIO("""
             configs:
@@ -154,8 +151,8 @@ def test_config_keys() -> None:
 
 def test_fnmatch_config_keys() -> None:
     """Tests the config key parser with fnmatch pattern tokens."""
-    # This defaults to "*@msgflock.local", which may not be obvious at first
-    # glance.
+    # This defaults to "*@msgflock.local", which may not be obvious at
+    # first glance.
     file = StringIO("""
         configs:
           "*":
@@ -235,7 +232,7 @@ def test_env_var() -> None:
                 test:
                   urls:
                     - !env_var fallback json://localhost
-            """)
+            """),
         ]
         for file in files:
             mrise = load_config(_logger, file)
