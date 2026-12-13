@@ -23,7 +23,9 @@ ENV PATH=/home/msgflock/.local/bin/:$PATH
 # SMTP, the optional web interface (MSGFLOCK_WEB=1) and Apprise API input.
 EXPOSE 8025 8443 8000
 ENV MSGFLOCK_WEB_DATA=/data
-ENTRYPOINT ["msgflock-entrypoint"]
+# An absolute path: the PATH above starts with a folder the msgflock user
+# owns, and the entrypoint runs as root.
+ENTRYPOINT ["/usr/local/bin/msgflock-entrypoint"]
 # The configuration file. Mount a folder at /config; a single file mounted at
 # /etc/msgflock.conf (the old default) is still found by the entrypoint.
 CMD ["/config/msgflock.conf"]
